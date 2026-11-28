@@ -929,6 +929,14 @@ export class NpcCombatSystem {
     return Boolean(npc && npc.hp > 0);
   }
 
+  public resolveTargetPosition(targetId: string, out: THREE.Vector3): boolean {
+    if (this.npcsRemoved) return false;
+    const npc = this.npcById.get(targetId);
+    if (!npc || npc.hp <= 0 || !npc.rig.root.visible) return false;
+    out.copy(npc.position);
+    return true;
+  }
+
   public getTargetCategory(targetId: string): NpcCategory | null {
     const npc = this.npcById.get(targetId);
     return npc ? npc.category : null;

@@ -179,9 +179,12 @@ export function createStylizedSkyDomeMaterial(
 
         float upperT = smoothstep(0.12, 0.72, max(y, 0.0));
         float midT = smoothstep(0.0, 0.22, max(y, 0.0));
+        // Subtle stylized sky banding for cohesive pixel-art atmosphere
+        float qMid = floor(midT * 8.0 + 0.5) / 8.0;
+        float qUpper = floor(upperT * 8.0 + 0.5) / 8.0;
         vec3 sky = mix(horizonCol, lowerSkyCol, smoothstep(0.0, 0.09, max(y, 0.0)));
-        sky = mix(sky, upperMidCol, midT);
-        sky = mix(sky, zenithCol, upperT);
+        sky = mix(sky, upperMidCol, mix(midT, qMid, 0.45));
+        sky = mix(sky, zenithCol, mix(upperT, qUpper, 0.45));
 
         // Below horizon smooth atmospheric plunge
         float belowT = smoothstep(0.0, -0.45, y);
@@ -194,19 +197,20 @@ export function createStylizedSkyDomeMaterial(
         vec3 warmSunTint = mix(vec3(1.0, 0.90, 0.72), vec3(1.0, 0.22, 0.20), rMix);
         sky = mix(sky, sky + warmSunTint * (wideMie + tightMie), smoothstep(-0.08, 0.25, y));
 
-        // High-altitude wispy cartoon cirrus bands (projected on upper dome plane)
+        // Crisp quantized pixel-art cirrus bands on upper dome
         if (y > 0.04) {
-          vec2 skyUv = d.xz / (y + 0.24);
+          vec2 skyUv = floor((d.xz / (y + 0.24)) * 28.0) / 28.0;
           vec2 wind1 = vec2(uTime * 0.012, uTime * 0.003);
           vec2 wind2 = vec2(uTime * 0.007, -uTime * 0.002);
           float wispA = fbm(skyUv * 1.15 + wind1);
           float wispB = fbm(skyUv * 2.3 - wind2 + vec2(4.2, 1.9));
-          float cirrus = smoothstep(0.53, 0.82, wispA * 0.68 + wispB * 0.32);
+          float cirrusRaw = smoothstep(0.52, 0.80, wispA * 0.68 + wispB * 0.32);
+          float cirrus = floor(cirrusRaw * 3.0 + 0.25) / 3.0;
           float altMask = smoothstep(0.05, 0.24, y) * (1.0 - smoothstep(0.72, 0.98, y));
           vec3 cirrusBase = mix(vec3(0.92, 0.96, 1.0), vec3(0.55, 0.09, 0.13), rMix);
           vec3 cirrusSun = mix(vec3(1.0, 0.96, 0.86), vec3(0.92, 0.24, 0.28), rMix);
           vec3 cirrusCol = mix(cirrusBase, cirrusSun, pow(sunCos, 4.0));
-          sky = mix(sky, cirrusCol, cirrus * altMask * 0.28);
+          sky = mix(sky, cirrusCol, cirrus * altMask * 0.3);
         }
 
         // Clean horizon mist band blending seamlessly into Three.Fog
@@ -231,95 +235,78 @@ export function createBaseplateSurfaceTextures(
   maxAnisotropy: number,
   repeatCount = 108,
 ): BaseplateTextureSet {
-  const size = 128;
+  const size = 32;
 
-  // 1. Albedo Map (sRGB)
+  // 1. Pixel-Art Albedo Map (sRGB)
   const albedoCanvas = document.createElement('canvas');
   albedoCanvas.width = size;
   albedoCanvas.height = size;
   const aCtx = albedoCanvas.getContext('2d')!;
+  aCtx.imageSmoothingEnabled = false;
 
-  // Base dark navy
+  // Stepped pixel baseplate tile with subtle top-left highlight & bottom-right recess
   aCtx.fillStyle = '#182848';
   aCtx.fillRect(0, 0, size, size);
-
-  // Subtle soft inner vignette/satin sheen inside each tile for depth without clutter
-  const tileGrad = aCtx.createRadialGradient(
-    size * 0.5,
-    size * 0.5,
-    size * 0.08,
-    size * 0.5,
-    size * 0.5,
-    size * 0.68,
-  );
-  tileGrad.addColorStop(0, '#1C2F54');
-  tileGrad.addColorStop(0.72, '#182848');
-  tileGrad.addColorStop(1, '#14213C');
-  aCtx.fillStyle = tileGrad;
+  aCtx.fillStyle = '#1D3158';
   aCtx.fillRect(2, 2, size - 4, size - 4);
+  aCtx.fillStyle = '#213763';
+  aCtx.fillRect(4, 4, size - 8, 2);
+  aCtx.fillRect(4, 4, 2, size - 8);
+  // Subtle pixel tile micro-dither accents
+  aCtx.fillStyle = '#192B4D';
+  aCtx.fillRect(10, 10, 4, 4);
+  aCtx.fillRect(18, 18, 4, 4);
+  aCtx.fillRect(10, 20, 2, 2);
+  aCtx.fillRect(20, 10, 2, 2);
 
-  // Crisp white square grid lines (matching classic look, slightly sharper)
-  aCtx.fillStyle = 'rgba(232, 242, 255, 0.42)';
-  aCtx.fillRect(0, 0, size, 1.5);
-  aCtx.fillRect(0, 0, 1.5, size);
-  aCtx.fillRect(0, size - 1.5, size, 1.5);
-  aCtx.fillRect(size - 1.5, 0, 1.5, size);
+  // Crisp 1-pixel square grid border + bright corner intersection crosses
+  aCtx.fillStyle = 'rgba(232, 242, 255, 0.44)';
+  aCtx.fillRect(0, 0, size, 1);
+  aCtx.fillRect(0, 0, 1, size);
+  aCtx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+  aCtx.fillRect(0, 0, 3, 1);
+  aCtx.fillRect(0, 0, 1, 3);
+  aCtx.fillRect(size - 2, 0, 2, 1);
+  aCtx.fillRect(0, size - 2, 1, 2);
 
-  // Subtle corner intersection accents
-  aCtx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-  aCtx.fillRect(0, 0, 4, 2);
-  aCtx.fillRect(0, 0, 2, 4);
-  aCtx.fillRect(size - 4, 0, 4, 2);
-  aCtx.fillRect(size - 2, 0, 2, 4);
-  aCtx.fillRect(0, size - 2, 4, 2);
-  aCtx.fillRect(0, size - 4, 2, 4);
-  aCtx.fillRect(size - 4, size - 2, 4, 2);
-  aCtx.fillRect(size - 2, size - 4, 2, 4);
-
-  // 2. Roughness Map (linear) — satin polished tile interior, matte grout edge
+  // 2. Roughness Map (linear) — stepped satin pixel tile interior, matte grout
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = size;
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d')!;
-  rCtx.fillStyle = 'rgb(142, 142, 142)'; // ~0.56 satin cartoon floor
+  rCtx.imageSmoothingEnabled = false;
+  rCtx.fillStyle = 'rgb(142, 142, 142)';
   rCtx.fillRect(0, 0, size, size);
-  // Subtle diagonal sheen variation
-  const rGrad = rCtx.createLinearGradient(0, 0, size, size);
-  rGrad.addColorStop(0, 'rgb(128, 128, 128)');
-  rGrad.addColorStop(0.5, 'rgb(148, 148, 148)');
-  rGrad.addColorStop(1, 'rgb(134, 134, 134)');
-  rCtx.fillStyle = rGrad;
-  rCtx.fillRect(4, 4, size - 8, size - 8);
-  // Matte grout lines
+  rCtx.fillStyle = 'rgb(126, 126, 126)';
+  rCtx.fillRect(3, 3, size - 6, size - 6);
+  rCtx.fillStyle = 'rgb(138, 138, 138)';
+  rCtx.fillRect(10, 10, 12, 12);
   rCtx.fillStyle = 'rgb(225, 225, 225)';
-  rCtx.fillRect(0, 0, size, 3);
-  rCtx.fillRect(0, 0, 3, size);
-  rCtx.fillRect(0, size - 3, size, 3);
-  rCtx.fillRect(size - 3, 0, 3, size);
+  rCtx.fillRect(0, 0, size, 1);
+  rCtx.fillRect(0, 0, 1, size);
 
-  // 3. Normal Map (linear) — subtle tile bevel slope along grid edges
+  // 3. Normal Map (linear) — crisp pixel bevel slope along grid edges
   const normCanvas = document.createElement('canvas');
   normCanvas.width = size;
   normCanvas.height = size;
   const nCtx = normCanvas.getContext('2d')!;
+  nCtx.imageSmoothingEnabled = false;
   nCtx.fillStyle = 'rgb(128, 128, 255)';
   nCtx.fillRect(0, 0, size, size);
-  // Top bevel tilts normal +Y (green > 128), bottom tilts -Y (green < 128)
-  nCtx.fillStyle = 'rgb(128, 160, 248)';
-  nCtx.fillRect(2, 2, size - 4, 3);
-  nCtx.fillStyle = 'rgb(128, 96, 248)';
-  nCtx.fillRect(2, size - 5, size - 4, 3);
-  // Left bevel tilts -X (red < 128), right tilts +X (red > 128)
-  nCtx.fillStyle = 'rgb(96, 128, 248)';
-  nCtx.fillRect(2, 2, 3, size - 4);
-  nCtx.fillStyle = 'rgb(160, 128, 248)';
-  nCtx.fillRect(size - 5, 2, 3, size - 4);
+  nCtx.fillStyle = 'rgb(128, 162, 248)';
+  nCtx.fillRect(1, 1, size - 2, 2);
+  nCtx.fillStyle = 'rgb(128, 94, 248)';
+  nCtx.fillRect(1, size - 2, size - 2, 2);
+  nCtx.fillStyle = 'rgb(94, 128, 248)';
+  nCtx.fillRect(1, 1, 2, size - 2);
+  nCtx.fillStyle = 'rgb(162, 128, 248)';
+  nCtx.fillRect(size - 2, 1, 2, size - 2);
 
   const configure = (tex: THREE.CanvasTexture, isSrgb: boolean) => {
     if (isSrgb) {
       tex.colorSpace = THREE.SRGBColorSpace;
     }
-    tex.magFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
     tex.wrapS = THREE.RepeatWrapping;
@@ -359,48 +346,51 @@ export function createArchitecturalPanelTextures(
   repeatX = 1,
   repeatY = 1,
 ): ArchitecturalTextureSet {
-  const size = 128;
+  const size = 32;
 
-  // 1. Albedo
+  // 1. Pixel-Art Architectural Panel Albedo
   const aCanvas = document.createElement('canvas');
   aCanvas.width = size;
   aCanvas.height = size;
   const aCtx = aCanvas.getContext('2d')!;
+  aCtx.imageSmoothingEnabled = false;
 
   const baseCol = new THREE.Color(baseHex);
   const trimCol = new THREE.Color(trimHex);
-  const lightCol = baseCol.clone().lerp(new THREE.Color('#ffffff'), 0.14);
+  const lightCol = baseCol.clone().lerp(new THREE.Color('#ffffff'), 0.16);
   const darkCol = baseCol.clone().multiplyScalar(0.72);
 
-  const grad = aCtx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, `#${lightCol.getHexString()}`);
-  grad.addColorStop(0.2, `#${baseCol.getHexString()}`);
-  grad.addColorStop(0.85, `#${baseCol.getHexString()}`);
-  grad.addColorStop(1, `#${darkCol.getHexString()}`);
-  aCtx.fillStyle = grad;
+  aCtx.fillStyle = `#${baseCol.getHexString()}`;
   aCtx.fillRect(0, 0, size, size);
+  // Stepped pixel sun/shadow bands
+  aCtx.fillStyle = `#${lightCol.getHexString()}`;
+  aCtx.fillRect(0, 0, size, 5);
+  aCtx.fillStyle = `#${darkCol.getHexString()}`;
+  aCtx.fillRect(0, size - 5, size, 5);
 
-  // Subtle architectural panel framing
-  aCtx.strokeStyle = `#${trimCol.getHexString()}`;
-  aCtx.lineWidth = 3;
-  aCtx.strokeRect(6, 8, size - 12, size - 16);
+  // Pixel panel border + crisp trim
+  aCtx.fillStyle = `#${trimCol.getHexString()}`;
+  aCtx.fillRect(2, 2, size - 4, 1);
+  aCtx.fillRect(2, size - 3, size - 4, 1);
+  aCtx.fillRect(2, 2, 1, size - 4);
+  aCtx.fillRect(size - 3, 2, 1, size - 4);
 
-  // Crisp inner highlight & seam
-  aCtx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-  aCtx.fillRect(8, 10, size - 16, 2);
-  aCtx.fillStyle = 'rgba(5, 10, 24, 0.24)';
-  aCtx.fillRect(0, size * 0.5 - 1, size, 2);
-  aCtx.fillRect(size * 0.5 - 1, 8, 2, size - 16);
+  // Crisp pixel inner highlight & masonry cross-seam
+  aCtx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+  aCtx.fillRect(3, 3, size - 6, 1);
+  aCtx.fillStyle = 'rgba(5, 10, 24, 0.28)';
+  aCtx.fillRect(0, 15, size, 2);
+  aCtx.fillRect(15, 3, 2, size - 6);
 
-  // Corner bolt/rivet dots
-  aCtx.fillStyle = 'rgba(210, 228, 255, 0.25)';
+  // Pixel corner rivets
+  aCtx.fillStyle = 'rgba(220, 236, 255, 0.34)';
   for (const [rx, ry] of [
-    [13, 15],
-    [size - 16, 15],
-    [13, size - 18],
-    [size - 16, size - 18],
+    [4, 4],
+    [size - 5, 4],
+    [4, size - 5],
+    [size - 5, size - 5],
   ]) {
-    aCtx.fillRect(rx, ry, 3, 3);
+    aCtx.fillRect(rx, ry, 1, 1);
   }
 
   // 2. Roughness
@@ -408,52 +398,52 @@ export function createArchitecturalPanelTextures(
   rCanvas.width = size;
   rCanvas.height = size;
   const rCtx = rCanvas.getContext('2d')!;
+  rCtx.imageSmoothingEnabled = false;
   rCtx.fillStyle = 'rgb(168, 168, 168)';
   rCtx.fillRect(0, 0, size, size);
-  rCtx.strokeStyle = 'rgb(112, 112, 112)';
-  rCtx.lineWidth = 5;
-  rCtx.strokeRect(6, 8, size - 12, size - 16);
-  rCtx.fillStyle = 'rgb(215, 215, 215)';
-  rCtx.fillRect(0, size * 0.5 - 1, size, 2);
+  rCtx.fillStyle = 'rgb(112, 112, 112)';
+  rCtx.fillRect(2, 2, size - 4, 1);
+  rCtx.fillRect(2, size - 3, size - 4, 1);
+  rCtx.fillStyle = 'rgb(218, 218, 218)';
+  rCtx.fillRect(0, 15, size, 2);
 
-  // 3. Ambient Occlusion (vertical + edge crevice AO)
+  // 3. Ambient Occlusion (stepped vertical + seam crevice AO)
   const aoCanvas = document.createElement('canvas');
   aoCanvas.width = size;
   aoCanvas.height = size;
   const aoCtx = aoCanvas.getContext('2d')!;
-  const aoGrad = aoCtx.createLinearGradient(0, 0, 0, size);
-  aoGrad.addColorStop(0.0, 'rgb(218, 218, 218)');
-  aoGrad.addColorStop(0.14, 'rgb(255, 255, 255)');
-  aoGrad.addColorStop(0.76, 'rgb(245, 245, 245)');
-  aoGrad.addColorStop(1.0, 'rgb(138, 138, 138)');
-  aoCtx.fillStyle = aoGrad;
+  aoCtx.imageSmoothingEnabled = false;
+  aoCtx.fillStyle = 'rgb(252, 252, 252)';
   aoCtx.fillRect(0, 0, size, size);
-  // Subtle dark AO in panel seams
-  aoCtx.strokeStyle = 'rgb(195, 195, 195)';
-  aoCtx.lineWidth = 3;
-  aoCtx.strokeRect(6, 8, size - 12, size - 16);
+  aoCtx.fillStyle = 'rgb(220, 220, 220)';
+  aoCtx.fillRect(0, 0, size, 4);
+  aoCtx.fillStyle = 'rgb(155, 155, 155)';
+  aoCtx.fillRect(0, size - 5, size, 5);
+  aoCtx.fillStyle = 'rgb(198, 198, 198)';
+  aoCtx.fillRect(0, 15, size, 2);
 
-  // 4. Normal map (subtle panel recess)
+  // 4. Normal map (crisp pixel panel bevel)
   const nCanvas = document.createElement('canvas');
   nCanvas.width = size;
   nCanvas.height = size;
   const nCtx = nCanvas.getContext('2d')!;
+  nCtx.imageSmoothingEnabled = false;
   nCtx.fillStyle = 'rgb(128, 128, 255)';
   nCtx.fillRect(0, 0, size, size);
-  nCtx.fillStyle = 'rgb(128, 158, 248)';
-  nCtx.fillRect(6, 8, size - 12, 3);
-  nCtx.fillStyle = 'rgb(128, 98, 248)';
-  nCtx.fillRect(6, size - 11, size - 12, 3);
-  nCtx.fillStyle = 'rgb(98, 128, 248)';
-  nCtx.fillRect(6, 8, 3, size - 16);
-  nCtx.fillStyle = 'rgb(158, 128, 248)';
-  nCtx.fillRect(size - 9, 8, 3, size - 16);
+  nCtx.fillStyle = 'rgb(128, 160, 248)';
+  nCtx.fillRect(2, 2, size - 4, 1);
+  nCtx.fillStyle = 'rgb(128, 96, 248)';
+  nCtx.fillRect(2, size - 3, size - 4, 1);
+  nCtx.fillStyle = 'rgb(96, 128, 248)';
+  nCtx.fillRect(2, 2, 1, size - 4);
+  nCtx.fillStyle = 'rgb(160, 128, 248)';
+  nCtx.fillRect(size - 3, 2, 1, size - 4);
 
   const setup = (tex: THREE.CanvasTexture, isSrgb: boolean) => {
     if (isSrgb) {
       tex.colorSpace = THREE.SRGBColorSpace;
     }
-    tex.magFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
     tex.wrapS = THREE.RepeatWrapping;
@@ -748,9 +738,22 @@ export function createCityGroundTextures(
   ctx.fillStyle = '#B8C6DC';
   ctx.fill();
 
+  // Subtle pixel lawn speckles on outer city blocks for tactile pixel-art depth
+  for (let gx = 12; gx < size - 12; gx += 12) {
+    for (let gz = 12; gz < size - 12; gz += 12) {
+      if ((gx * 7 + gz * 13) % 5 === 0) {
+        const px = ctx.getImageData(gx, gz, 1, 1).data;
+        if (px[1] > px[0] + 35 && px[1] > px[2] + 35) {
+          ctx.fillStyle = (gx + gz) % 24 === 0 ? '#74CC68' : '#50A44B';
+          ctx.fillRect(gx, gz, 4, 4);
+        }
+      }
+    }
+  }
+
   const configure = (tex: THREE.CanvasTexture, isSrgb: boolean) => {
     if (isSrgb) tex.colorSpace = THREE.SRGBColorSpace;
-    tex.magFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -774,8 +777,8 @@ export function createCityGroundTextures(
 }
 
 /**
- * Lightweight stylized cartoon building facade texture (clean painted concrete + crisp blue glass
- * window bands) so all buildings render fast with low draw calls.
+ * Crisp pixel-art building facade texture (painted concrete blocks + stepped sky glass
+ * windows + pixel brick/ledge trim).
  */
 export function createCityBuildingFacadeTextures(
   maxAnisotropy: number,
@@ -786,57 +789,58 @@ export function createCityBuildingFacadeTextures(
   roughnessMap: THREE.CanvasTexture;
   dispose: () => void;
 } {
-  const size = 128;
+  const size = 32;
   const aCanvas = document.createElement('canvas');
   aCanvas.width = size;
   aCanvas.height = size;
   const aCtx = aCanvas.getContext('2d')!;
+  aCtx.imageSmoothingEnabled = false;
 
   const rCanvas = document.createElement('canvas');
   rCanvas.width = size;
   rCanvas.height = size;
   const rCtx = rCanvas.getContext('2d')!;
+  rCtx.imageSmoothingEnabled = false;
 
-  // Painted wall base
+  // Painted wall base + subtle pixel concrete blocks
   aCtx.fillStyle = wallHex;
   aCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  aCtx.fillRect(0, 1, size, 1);
+  aCtx.fillRect(0, 17, size, 1);
   rCtx.fillStyle = 'rgb(196, 196, 196)';
   rCtx.fillRect(0, 0, size, size);
 
   // Floor separation ledge band
   aCtx.fillStyle = accentHex;
-  aCtx.fillRect(0, 0, size, 8);
-  aCtx.fillRect(0, size * 0.5 - 3, size, 6);
+  aCtx.fillRect(0, 0, size, 2);
+  aCtx.fillRect(0, 15, size, 2);
 
-  // Two clean stylized window rows (2 columns x 2 rows per UV tile)
-  const cols = [16, 74];
-  const rows = [16, 76];
-  const winW = 38;
-  const winH = 34;
+  // Two clean stylized pixel window rows (2 columns x 2 rows)
+  const cols = [4, 18];
+  const rows = [4, 19];
+  const winW = 10;
+  const winH = 9;
 
   for (const wx of cols) {
     for (const wy of rows) {
       // Frame border
       aCtx.fillStyle = accentHex;
-      aCtx.fillRect(wx - 2, wy - 2, winW + 4, winH + 4);
+      aCtx.fillRect(wx - 1, wy - 1, winW + 2, winH + 2);
 
-      // Clean reflective cartoon blue sky glass
-      const glassGrad = aCtx.createLinearGradient(wx, wy, wx, wy + winH);
-      glassGrad.addColorStop(0, '#78C7FA');
-      glassGrad.addColorStop(0.55, '#4A96D8');
-      glassGrad.addColorStop(1, '#316AA6');
-      aCtx.fillStyle = glassGrad;
-      aCtx.fillRect(wx, wy, winW, winH);
+      // Stepped pixel sky glass bands
+      aCtx.fillStyle = '#7FD0FF';
+      aCtx.fillRect(wx, wy, winW, 3);
+      aCtx.fillStyle = '#4B9CE2';
+      aCtx.fillRect(wx, wy + 3, winW, 4);
+      aCtx.fillStyle = '#2F68A4';
+      aCtx.fillRect(wx, wy + 7, winW, 2);
 
-      // Diagonal glass highlight
-      aCtx.fillStyle = 'rgba(255, 255, 255, 0.26)';
-      aCtx.beginPath();
-      aCtx.moveTo(wx + 4, wy);
-      aCtx.lineTo(wx + 16, wy);
-      aCtx.lineTo(wx + 6, wy + winH);
-      aCtx.lineTo(wx, wy + winH);
-      aCtx.closePath();
-      aCtx.fill();
+      // Crisp pixel window glint diagonal
+      aCtx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      aCtx.fillRect(wx + 2, wy + 1, 2, 2);
+      aCtx.fillRect(wx + 1, wy + 3, 2, 3);
+      aCtx.fillRect(wx + 1, wy + 6, 1, 2);
 
       // Glossy glass roughness
       rCtx.fillStyle = 'rgb(44, 44, 44)';
@@ -846,7 +850,7 @@ export function createCityBuildingFacadeTextures(
 
   const setup = (tex: THREE.CanvasTexture, isSrgb: boolean) => {
     if (isSrgb) tex.colorSpace = THREE.SRGBColorSpace;
-    tex.magFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
     tex.wrapS = THREE.RepeatWrapping;
@@ -906,23 +910,26 @@ export function createStylizedOceanMaterial(islandHalfExtent: number): THREE.Sha
       }
 
       void main() {
-        vec2 p = vWorldPos.xz;
+        // Snap world coordinates slightly into stylized pixel-art wave texels
+        vec2 pRaw = vWorldPos.xz;
+        vec2 p = floor(pRaw * 2.5) * 0.4;
         float boxDist = max(abs(p.x), abs(p.y)) - uIslandHalf;
 
         // Shallow turquoise near island seawall -> deeper vibrant ocean further out
         vec3 shallowCol = vec3(0.14, 0.72, 0.92);
         vec3 deepCol = vec3(0.08, 0.47, 0.80);
-        float depthT = smoothstep(0.0, 42.0, max(0.0, boxDist));
+        float depthT = floor(smoothstep(0.0, 42.0, max(0.0, boxDist)) * 5.0 + 0.5) / 5.0;
         vec3 waterCol = mix(shallowCol, deepCol, depthT);
 
-        // Subtle stylized surface shimmer bands
+        // Stepped pixel wave shimmer bands
         float w = wavePattern(p, uTime);
-        float highlight = smoothstep(0.58, 0.92, w) * 0.16;
-        waterCol += vec3(0.45, 0.85, 1.0) * highlight;
+        float highlight = step(0.56, w) * 0.16;
+        waterCol += vec3(0.48, 0.88, 1.0) * highlight;
 
-        // Clean shoreline foam hugging the island seawall
-        float foamEdge = 1.0 - smoothstep(0.0, 2.4 + sin(uTime * 1.8 + (p.x + p.y) * 0.16) * 0.55, max(0.0, boxDist));
-        waterCol = mix(waterCol, vec3(0.86, 0.96, 1.0), foamEdge * 0.68);
+        // Crisp pixel shoreline foam hugging the island seawall
+        float foamDist = 2.2 + floor(sin(uTime * 1.8 + (p.x + p.y) * 0.2) * 2.0) * 0.35;
+        float foamEdge = step(max(0.0, boxDist), foamDist);
+        waterCol = mix(waterCol, vec3(0.86, 0.96, 1.0), foamEdge * 0.62);
 
         // Soft distance fog blend into stylized horizon
         float distCam = length(cameraPosition - vWorldPos);

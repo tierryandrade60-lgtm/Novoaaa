@@ -266,8 +266,8 @@ export const ServersScreen = memo(function ServersScreen({
       />
 
       {/* Top Header: Back + Servers Title on Left | Dedicated Name Input on Right */}
-      <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 px-1">
-        <div className={`flex items-center ${isPc ? 'gap-3.5' : 'gap-2'}`}>
+      <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5 sm:px-1">
+        <div className={`flex items-center ${isPc ? 'gap-3.5' : 'gap-1.5'}`}>
           <button
             type="button"
             disabled={busy}
@@ -521,10 +521,13 @@ export const ServersScreen = memo(function ServersScreen({
             onClick={() => {
               if (errorMessage) onClearError();
               setCreateMode('classic');
+              setCreateMaxPlayers((prev) =>
+                Math.min(MAX_ROOM_PLAYERS, Math.max(MIN_ROOM_PLAYERS, prev)),
+              );
               setCreateModalOpen(true);
             }}
             className={`flex shrink-0 items-center justify-center rounded-[8px] font-cartoon font-bold text-[#0B0D18] transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60 cursor-pointer ${
-              isPc ? 'h-[44px] w-[48px]' : 'h-[38px] w-[42px]'
+              isPc ? 'h-[44px] w-[48px]' : 'h-[36px] w-[38px]'
             }`}
             style={{
               backgroundColor: '#FFCC33',
@@ -537,8 +540,8 @@ export const ServersScreen = memo(function ServersScreen({
             }}
           >
             <svg
-              width={isPc ? '24' : '20'}
-              height={isPc ? '24' : '20'}
+              width={isPc ? '24' : '19'}
+              height={isPc ? '24' : '19'}
               viewBox="0 0 24 24"
               fill="none"
               aria-hidden="true"
@@ -569,17 +572,17 @@ export const ServersScreen = memo(function ServersScreen({
           {/* Subtle Column Header */}
           <div
             className={`flex shrink-0 items-center justify-between border-b border-white/10 font-cartoon font-bold uppercase tracking-wider text-slate-300 ${
-              isPc ? 'px-5 py-2.5 text-[12px]' : 'px-3.5 py-2 text-[10.5px]'
+              isPc ? 'px-5 py-2.5 text-[12px]' : 'px-2.5 py-1.5 text-[9.5px]'
             }`}
             style={{ backgroundColor: 'rgba(11, 13, 24, 0.35)' }}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className={`flex min-w-0 flex-1 items-center ${isPc ? 'gap-3' : 'gap-1.5'}`}>
               <span className="min-w-0 flex-1">Owner</span>
-              <span className={isPc ? 'w-[82px]' : 'w-[62px]'}>Mode</span>
-              <span className={isPc ? 'w-[106px]' : 'w-[78px]'}>Players</span>
-              <span className={isPc ? 'w-[90px]' : 'w-[70px]'}>Access</span>
+              <span className={isPc ? 'w-[82px]' : 'w-[52px]'}>Mode</span>
+              <span className={isPc ? 'w-[106px]' : 'w-[60px]'}>Players</span>
+              <span className={isPc ? 'w-[90px]' : 'w-[58px]'}>Access</span>
             </div>
-            <span className={isPc ? 'w-[96px] text-right' : 'w-[72px] text-right'}>
+            <span className={isPc ? 'w-[96px] text-right' : 'w-[58px] text-right'}>
               Action
             </span>
           </div>
@@ -657,16 +660,16 @@ export const ServersScreen = memo(function ServersScreen({
                   return (
                     <li
                       key={server.roomId}
-                      className={`flex items-center justify-between gap-3 transition-colors hover:bg-white/[0.04] ${
-                        isPc ? 'px-5 py-3' : 'px-3.5 py-2.5'
+                      className={`flex items-center justify-between transition-colors hover:bg-white/[0.04] ${
+                        isPc ? 'gap-3 px-5 py-3' : 'gap-1.5 px-2.5 py-2'
                       }`}
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className={`flex min-w-0 flex-1 items-center ${isPc ? 'gap-3' : 'gap-1.5'}`}>
                         {/* Left Corner: Current Server Owner Name */}
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
                           <svg
-                            width={isPc ? '16' : '13'}
-                            height={isPc ? '16' : '13'}
+                            width={isPc ? '16' : '12'}
+                            height={isPc ? '16' : '12'}
                             viewBox="0 0 24 24"
                             fill="#FFD147"
                             aria-hidden="true"
@@ -676,7 +679,7 @@ export const ServersScreen = memo(function ServersScreen({
                           </svg>
                           <span
                             className={`truncate font-cartoon font-bold text-white ${
-                              isPc ? 'text-[17px]' : 'text-[13px]'
+                              isPc ? 'text-[17px]' : 'text-[12px]'
                             }`}
                             style={{ textShadow: '0 1px 0 #0B0D18' }}
                           >
@@ -685,10 +688,10 @@ export const ServersScreen = memo(function ServersScreen({
                         </div>
 
                         {/* Game Mode Badge */}
-                        <div className={`shrink-0 ${isPc ? 'w-[82px]' : 'w-[62px]'}`}>
+                        <div className={`shrink-0 ${isPc ? 'w-[82px]' : 'w-[52px]'}`}>
                           <span
                             className={`inline-flex items-center rounded-[5px] font-cartoon font-extrabold uppercase tracking-wide text-white ${
-                              isPc ? 'px-2.5 py-0.5 text-[11.5px]' : 'px-1.5 py-0.5 text-[10px]'
+                              isPc ? 'px-2.5 py-0.5 text-[11.5px]' : 'px-1.5 py-0.5 text-[9.5px]'
                             }`}
                             style={{
                               backgroundColor: modeBadgeBg,
@@ -703,20 +706,20 @@ export const ServersScreen = memo(function ServersScreen({
                         {/* Player Count + Needed Count */}
                         <div
                           className={`flex shrink-0 flex-col ${
-                            isPc ? 'w-[106px]' : 'w-[78px]'
+                            isPc ? 'w-[106px]' : 'w-[60px]'
                           }`}
                         >
                           <span
                             className={`font-cartoon font-bold tabular-nums leading-tight ${
                               isFull ? 'text-rose-300' : 'text-slate-100'
-                            } ${isPc ? 'text-[15px]' : 'text-[12px]'}`}
+                            } ${isPc ? 'text-[15px]' : 'text-[11px]'}`}
                           >
                             {server.playerCount}/{server.maxPlayers}
                           </span>
                           {neededCount > 0 && (
                             <span
                               className={`font-cartoon font-bold text-[#FFD147] leading-tight ${
-                                isPc ? 'text-[10.5px]' : 'text-[9px]'
+                                isPc ? 'text-[10.5px]' : 'text-[8.5px]'
                               }`}
                             >
                               Need {neededCount}
@@ -726,15 +729,15 @@ export const ServersScreen = memo(function ServersScreen({
 
                         {/* Public / Private Indicator */}
                         <span
-                          className={`flex shrink-0 items-center gap-1.5 font-cartoon font-bold uppercase tracking-wide ${
+                          className={`flex shrink-0 items-center gap-1 font-cartoon font-bold uppercase tracking-wide ${
                             server.isPrivate ? 'text-amber-300' : 'text-emerald-300'
-                          } ${isPc ? 'w-[90px] text-[13px]' : 'w-[70px] text-[10.5px]'}`}
+                          } ${isPc ? 'w-[90px] text-[13px]' : 'w-[58px] text-[9.5px]'}`}
                           style={{ textShadow: '0 1px 0 #0B0D18' }}
                         >
                           {server.isPrivate ? (
                             <svg
-                              width={isPc ? '14' : '12'}
-                              height={isPc ? '14' : '12'}
+                              width={isPc ? '14' : '11'}
+                              height={isPc ? '14' : '11'}
                               viewBox="0 0 24 24"
                               fill="none"
                               aria-hidden="true"
@@ -758,8 +761,8 @@ export const ServersScreen = memo(function ServersScreen({
                             </svg>
                           ) : (
                             <svg
-                              width={isPc ? '14' : '12'}
-                              height={isPc ? '14' : '12'}
+                              width={isPc ? '14' : '11'}
+                              height={isPc ? '14' : '11'}
                               viewBox="0 0 24 24"
                               fill="none"
                               aria-hidden="true"
@@ -786,7 +789,7 @@ export const ServersScreen = memo(function ServersScreen({
                       {/* Right Side: Join Button */}
                       <div
                         className={`flex shrink-0 justify-end ${
-                          isPc ? 'w-[96px]' : 'w-[72px]'
+                          isPc ? 'w-[96px]' : 'w-[58px]'
                         }`}
                       >
                         <button
@@ -794,7 +797,7 @@ export const ServersScreen = memo(function ServersScreen({
                           disabled={busy || isFull}
                           onClick={() => handleJoinRowClick(server)}
                           className={`rounded-[7px] font-cartoon font-bold italic uppercase tracking-wide transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0 ${
-                            isPc ? 'px-5 py-2 text-[14px]' : 'px-3 py-1.5 text-[11.5px]'
+                            isPc ? 'px-5 py-2 text-[14px]' : 'px-2.5 py-1 text-[10.5px]'
                           }`}
                           style={{
                             backgroundColor: isFull
@@ -827,7 +830,7 @@ export const ServersScreen = memo(function ServersScreen({
       {/* Plus (+) Modal: Create Server Only (Public/Private + Max Players 2..8, NO Code Entry) */}
       {createModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
           style={{ backgroundColor: 'rgba(8, 12, 28, 0.76)' }}
           onClick={() => {
             if (!busy) {
@@ -839,7 +842,9 @@ export const ServersScreen = memo(function ServersScreen({
             role="dialog"
             aria-modal="true"
             aria-labelledby="create-server-modal-title"
-            className="relative w-full max-w-[390px] rounded-[14px] p-5 animate-cartoon-pop-in"
+            className={`relative w-full max-h-[92vh] overflow-y-auto rounded-[14px] animate-cartoon-pop-in ${
+              isPc ? 'max-w-[390px] p-5' : 'max-w-[340px] p-3.5'
+            }`}
             style={{
               backgroundColor: '#232856',
               backgroundImage: PURPLE_DOT_PATTERN,
@@ -852,7 +857,9 @@ export const ServersScreen = memo(function ServersScreen({
           >
             <h2
               id="create-server-modal-title"
-              className="mb-3.5 text-center font-cartoon text-[22px] font-bold italic uppercase tracking-wider text-[#FFD147]"
+              className={`text-center font-cartoon font-bold italic uppercase tracking-wider text-[#FFD147] ${
+                isPc ? 'mb-3.5 text-[22px]' : 'mb-2 text-[17.5px]'
+              }`}
               style={{
                 WebkitTextStroke: '3px #0B0D18',
                 paintOrder: 'stroke fill',
@@ -863,15 +870,17 @@ export const ServersScreen = memo(function ServersScreen({
             </h2>
 
             {/* Game Mode Selector */}
-            <div className="mb-3.5 flex flex-col gap-1.5">
+            <div className={`flex flex-col ${isPc ? 'mb-3.5 gap-1.5' : 'mb-2.5 gap-1'}`}>
               <span
-                className="font-cartoon text-[12px] font-bold uppercase tracking-wider text-slate-200"
+                className={`font-cartoon font-bold uppercase tracking-wider text-slate-200 ${
+                  isPc ? 'text-[12px]' : 'text-[10.5px]'
+                }`}
                 style={{ textShadow: '0 1px 0 #0B0D18' }}
               >
                 Game Mode
               </span>
               <div
-                className="grid grid-cols-4 gap-1.5 rounded-[9px] p-1.5"
+                className={`grid grid-cols-4 rounded-[9px] ${isPc ? 'gap-1.5 p-1.5' : 'gap-1 p-1'}`}
                 style={{
                   backgroundColor: '#121633',
                   border: '2px solid #0B0D18',
@@ -900,7 +909,9 @@ export const ServersScreen = memo(function ServersScreen({
                           setCreateMaxPlayers(createTeamSize * 2);
                         }
                       }}
-                      className="rounded-[7px] px-1.5 py-2 font-cartoon text-[12px] font-extrabold italic uppercase tracking-wide transition-colors cursor-pointer"
+                      className={`rounded-[7px] font-cartoon font-extrabold italic uppercase tracking-wide transition-colors cursor-pointer ${
+                        isPc ? 'px-1.5 py-2 text-[12px]' : 'px-1 py-1.5 text-[10.5px]'
+                      }`}
                       style={{
                         backgroundColor: active ? item.bg : 'transparent',
                         color: active ? '#FFFFFF' : '#94A3B8',
@@ -913,7 +924,7 @@ export const ServersScreen = memo(function ServersScreen({
                   );
                 })}
               </div>
-              <p className="px-0.5 font-cartoon text-[11px] font-semibold text-slate-300">
+              <p className={`px-0.5 font-cartoon font-semibold text-slate-300 ${isPc ? 'text-[11px]' : 'text-[10px]'}`}>
                 {createMode === 'duel-1v1'
                   ? 'Duel 1v1 • Best of 3 Rounds • Winner gets 1K Coins'
                   : createMode === 'team-battle'
@@ -925,15 +936,17 @@ export const ServersScreen = memo(function ServersScreen({
             </div>
 
             {/* Public / Private Visibility Toggle */}
-            <div className="mb-3.5 flex flex-col gap-1.5">
+            <div className={`flex flex-col ${isPc ? 'mb-3.5 gap-1.5' : 'mb-2.5 gap-1'}`}>
               <span
-                className="font-cartoon text-[12px] font-bold uppercase tracking-wider text-slate-200"
+                className={`font-cartoon font-bold uppercase tracking-wider text-slate-200 ${
+                  isPc ? 'text-[12px]' : 'text-[10.5px]'
+                }`}
                 style={{ textShadow: '0 1px 0 #0B0D18' }}
               >
                 Access
               </span>
               <div
-                className="grid grid-cols-2 gap-2 rounded-[9px] p-1.5"
+                className={`grid grid-cols-2 rounded-[9px] ${isPc ? 'gap-2 p-1.5' : 'gap-1.5 p-1'}`}
                 style={{
                   backgroundColor: '#121633',
                   border: '2px solid #0B0D18',
@@ -944,7 +957,9 @@ export const ServersScreen = memo(function ServersScreen({
                   disabled={busy}
                   aria-pressed={!createIsPrivate}
                   onClick={() => setCreateIsPrivate(false)}
-                  className="rounded-[7px] px-3 py-2 font-cartoon text-[14px] font-bold italic uppercase tracking-wide transition-colors cursor-pointer"
+                  className={`rounded-[7px] font-cartoon font-bold italic uppercase tracking-wide transition-colors cursor-pointer ${
+                    isPc ? 'px-3 py-2 text-[14px]' : 'px-2 py-1.5 text-[12px]'
+                  }`}
                   style={{
                     backgroundColor: !createIsPrivate ? '#1E7A8C' : 'transparent',
                     color: !createIsPrivate ? '#FFFFFF' : '#94A3B8',
@@ -961,7 +976,9 @@ export const ServersScreen = memo(function ServersScreen({
                   disabled={busy}
                   aria-pressed={createIsPrivate}
                   onClick={() => setCreateIsPrivate(true)}
-                  className="rounded-[7px] px-3 py-2 font-cartoon text-[14px] font-bold italic uppercase tracking-wide transition-colors cursor-pointer"
+                  className={`rounded-[7px] font-cartoon font-bold italic uppercase tracking-wide transition-colors cursor-pointer ${
+                    isPc ? 'px-3 py-2 text-[14px]' : 'px-2 py-1.5 text-[12px]'
+                  }`}
                   style={{
                     backgroundColor: createIsPrivate ? '#B45309' : 'transparent',
                     color: createIsPrivate ? '#FFFFFF' : '#94A3B8',
@@ -974,7 +991,7 @@ export const ServersScreen = memo(function ServersScreen({
                   Private
                 </button>
               </div>
-              <p className="px-0.5 font-cartoon text-[11.5px] font-semibold text-slate-300">
+              <p className={`px-0.5 font-cartoon font-semibold text-slate-300 ${isPc ? 'text-[11.5px]' : 'text-[10px]'}`}>
                 {createIsPrivate
                   ? 'Players must enter the server code to join.'
                   : 'Anyone in the list can join directly.'}
@@ -984,34 +1001,38 @@ export const ServersScreen = memo(function ServersScreen({
             {/* Mode-Specific Team Size / Max Players Selector */}
             {createMode === 'duel-1v1' ? (
               <div
-                className="mb-5 flex items-center justify-between rounded-[9px] px-3.5 py-2.5"
+                className={`flex items-center justify-between rounded-[9px] ${
+                  isPc ? 'mb-5 px-3.5 py-2.5' : 'mb-3.5 px-3 py-2'
+                }`}
                 style={{
                   backgroundColor: '#121633',
                   border: '2px solid #0B0D18',
                 }}
               >
-                <span className="font-cartoon text-[12px] font-bold uppercase tracking-wider text-slate-200">
+                <span className={`font-cartoon font-bold uppercase tracking-wider text-slate-200 ${isPc ? 'text-[12px]' : 'text-[10.5px]'}`}>
                   Match Format
                 </span>
-                <span className="font-cartoon text-[14px] font-extrabold text-[#FFD147]">
+                <span className={`font-cartoon font-extrabold text-[#FFD147] ${isPc ? 'text-[14px]' : 'text-[12px]'}`}>
                   1v1 • 2 Players
                 </span>
               </div>
             ) : createMode === 'team-battle' ? (
-              <div className="mb-5 flex flex-col gap-1.5">
+              <div className={`flex flex-col ${isPc ? 'mb-5 gap-1.5' : 'mb-3.5 gap-1'}`}>
                 <div className="flex items-center justify-between">
                   <span
-                    className="font-cartoon text-[12px] font-bold uppercase tracking-wider text-slate-200"
+                    className={`font-cartoon font-bold uppercase tracking-wider text-slate-200 ${
+                      isPc ? 'text-[12px]' : 'text-[10.5px]'
+                    }`}
                     style={{ textShadow: '0 1px 0 #0B0D18' }}
                   >
                     Team Size
                   </span>
-                  <span className="font-cartoon text-[13px] font-extrabold tabular-nums text-[#FFD147]">
+                  <span className={`font-cartoon font-extrabold tabular-nums text-[#FFD147] ${isPc ? 'text-[13px]' : 'text-[11.5px]'}`}>
                     {createTeamSize}v{createTeamSize} ({createTeamSize * 2} Players)
                   </span>
                 </div>
                 <div
-                  className="grid grid-cols-3 gap-2 rounded-[9px] p-1.5"
+                  className={`grid grid-cols-3 rounded-[9px] ${isPc ? 'gap-2 p-1.5' : 'gap-1.5 p-1'}`}
                   style={{
                     backgroundColor: '#121633',
                     border: '2px solid #0B0D18',
@@ -1029,7 +1050,9 @@ export const ServersScreen = memo(function ServersScreen({
                           setCreateTeamSize(sz);
                           setCreateMaxPlayers(sz * 2);
                         }}
-                        className="h-9 rounded-[6px] font-cartoon text-[15px] font-extrabold transition-transform active:scale-95 cursor-pointer"
+                        className={`rounded-[6px] font-cartoon font-extrabold transition-transform active:scale-95 cursor-pointer ${
+                          isPc ? 'h-9 text-[15px]' : 'h-8 text-[13px]'
+                        }`}
                         style={{
                           backgroundColor: selected ? '#FFCC33' : '#232856',
                           color: selected ? '#0B0D18' : '#E2E8F0',
@@ -1044,20 +1067,22 @@ export const ServersScreen = memo(function ServersScreen({
                 </div>
               </div>
             ) : (
-              <div className="mb-5 flex flex-col gap-1.5">
+              <div className={`flex flex-col ${isPc ? 'mb-5 gap-1.5' : 'mb-3.5 gap-1'}`}>
                 <div className="flex items-center justify-between">
                   <span
-                    className="font-cartoon text-[12px] font-bold uppercase tracking-wider text-slate-200"
+                    className={`font-cartoon font-bold uppercase tracking-wider text-slate-200 ${
+                      isPc ? 'text-[12px]' : 'text-[10.5px]'
+                    }`}
                     style={{ textShadow: '0 1px 0 #0B0D18' }}
                   >
                     Max Players
                   </span>
-                  <span className="font-cartoon text-[13px] font-extrabold tabular-nums text-[#FFD147]">
+                  <span className={`font-cartoon font-extrabold tabular-nums text-[#FFD147] ${isPc ? 'text-[13px]' : 'text-[11.5px]'}`}>
                     {createMaxPlayers} / {MAX_ROOM_PLAYERS}
                   </span>
                 </div>
                 <div
-                  className="grid grid-cols-7 gap-1.5 rounded-[9px] p-1.5"
+                  className={`grid grid-cols-7 rounded-[9px] ${isPc ? 'gap-1.5 p-1.5' : 'gap-1 p-1'}`}
                   style={{
                     backgroundColor: '#121633',
                     border: '2px solid #0B0D18',
@@ -1072,7 +1097,9 @@ export const ServersScreen = memo(function ServersScreen({
                         disabled={busy}
                         aria-pressed={selected}
                         onClick={() => setCreateMaxPlayers(count)}
-                        className="h-9 rounded-[6px] font-cartoon text-[15px] font-extrabold tabular-nums transition-transform active:scale-95 cursor-pointer"
+                        className={`rounded-[6px] font-cartoon font-extrabold tabular-nums transition-transform active:scale-95 cursor-pointer ${
+                          isPc ? 'h-9 text-[15px]' : 'h-8 text-[13px]'
+                        }`}
                         style={{
                           backgroundColor: selected ? '#FFCC33' : '#232856',
                           color: selected ? '#0B0D18' : '#E2E8F0',
@@ -1096,7 +1123,9 @@ export const ServersScreen = memo(function ServersScreen({
                 type="button"
                 disabled={busy}
                 onClick={() => setCreateModalOpen(false)}
-                className="flex-1 rounded-[9px] px-4 py-2.5 font-cartoon text-[14.5px] font-bold italic uppercase tracking-wider text-white transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 disabled:opacity-60 cursor-pointer"
+                className={`flex-1 rounded-[9px] font-cartoon font-bold italic uppercase tracking-wider text-white transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 disabled:opacity-60 cursor-pointer ${
+                  isPc ? 'px-4 py-2.5 text-[14.5px]' : 'px-3 py-2 text-[12.5px]'
+                }`}
                 style={{
                   backgroundColor: '#353875',
                   border: '2.5px solid #0B0D18',
@@ -1111,7 +1140,9 @@ export const ServersScreen = memo(function ServersScreen({
                 type="button"
                 disabled={busy}
                 onClick={handleCreateSubmit}
-                className="flex-1 rounded-[9px] px-4 py-2.5 font-cartoon text-[15.5px] font-bold italic uppercase tracking-wider text-[#0B0D18] transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 disabled:opacity-60 cursor-pointer"
+                className={`flex-1 rounded-[9px] font-cartoon font-bold italic uppercase tracking-wider text-[#0B0D18] transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 disabled:opacity-60 cursor-pointer ${
+                  isPc ? 'px-4 py-2.5 text-[15.5px]' : 'px-3 py-2 text-[13px]'
+                }`}
                 style={{
                   backgroundColor: '#FFCC33',
                   backgroundImage: YELLOW_DOT_PATTERN,
@@ -1132,7 +1163,7 @@ export const ServersScreen = memo(function ServersScreen({
       {/* Private Server Join Code Modal (triggered only when clicking Join on a Private row) */}
       {privateTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
           style={{ backgroundColor: 'rgba(8, 12, 28, 0.76)' }}
           onClick={() => {
             if (!busy) {
@@ -1145,7 +1176,9 @@ export const ServersScreen = memo(function ServersScreen({
             role="dialog"
             aria-modal="true"
             aria-labelledby="private-join-modal-title"
-            className="relative w-full max-w-[370px] rounded-[14px] p-5 animate-cartoon-pop-in"
+            className={`relative w-full max-h-[92vh] overflow-y-auto rounded-[14px] animate-cartoon-pop-in ${
+              isPc ? 'max-w-[370px] p-5' : 'max-w-[325px] p-3.5'
+            }`}
             style={{
               backgroundColor: '#232856',
               backgroundImage: PURPLE_DOT_PATTERN,
@@ -1158,7 +1191,9 @@ export const ServersScreen = memo(function ServersScreen({
           >
             <h2
               id="private-join-modal-title"
-              className="mb-1 text-center font-cartoon text-[21px] font-bold italic uppercase tracking-wider text-[#FFD147]"
+              className={`mb-1 text-center font-cartoon font-bold italic uppercase tracking-wider text-[#FFD147] ${
+                isPc ? 'text-[21px]' : 'text-[17px]'
+              }`}
               style={{
                 WebkitTextStroke: '3px #0B0D18',
                 paintOrder: 'stroke fill',

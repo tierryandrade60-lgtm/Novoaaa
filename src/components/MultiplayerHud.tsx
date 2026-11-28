@@ -287,7 +287,7 @@ export const MultiplayerHud = memo(function MultiplayerHud({
         >
           <div
             className={`animate-cartoon-pop-in flex flex-col overflow-hidden rounded-[12px] ${
-              isPc ? 'w-[min(92vw,470px)] max-h-[82vh]' : 'w-[min(92vw,410px)] max-h-[86vh]'
+              isPc ? 'w-[min(92vw,470px)] max-h-[82vh]' : 'w-[min(94vw,390px)] max-h-[90vh]'
             }`}
             style={{
               backgroundColor: '#1D2047',
@@ -538,7 +538,7 @@ export const MultiplayerHud = memo(function MultiplayerHud({
               </div>
 
               {/* Player Cards */}
-              <ul className="flex max-h-[270px] flex-col gap-1.5 overflow-y-auto pr-0.5">
+              <ul className="flex max-h-[40vh] sm:max-h-[270px] flex-col gap-1.5 overflow-y-auto pr-0.5">
                 {sortedPlayers.map((p) => {
                   const isSelf = p.playerId === selfPlayerId;
                   const canKick = isOwner && !isSelf;

@@ -2,26 +2,15 @@ import * as THREE from 'three';
 import { getGroundSurfaceY, hasLineOfSight } from './physics';
 import { buildMjolnirGroup, MjolnirRig } from './mjolnir';
 import type { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  getPixelMandalaTexture,
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 export type MjolnirThrowPhase = 'idle' | 'outbound' | 'summon-wait' | 'returning';
-
-interface ElectricFlash {
-  ring: THREE.Mesh;
-  ringMat: THREE.MeshBasicMaterial;
-  core: THREE.Mesh;
-  coreMat: THREE.MeshBasicMaterial;
-  age: number;
-  maxAge: number;
-  maxScale: number;
-}
-
-interface ElectricSpark {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  vel: THREE.Vector3;
-  age: number;
-  maxAge: number;
-}
 
 interface TransientBolt {
   segments: THREE.Mesh[];
@@ -30,32 +19,38 @@ interface TransientBolt {
   maxAge: number;
 }
 
+interface BifrostRuneFlash {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+  maxScale: number;
+}
+
 const BEAM_MAIN_SEGMENTS = 18;
 const BEAM_BRANCH_COUNT = 10;
 const BEAM_BRANCH_SEGS = 3;
-const HAMMER_TRAIL_POINTS = 18;
 
 /**
  * Thor Visual Effects & Mjolnir / Storm Lightning System:
- * 1. Mjolnir Combo electric arcs & thunder hits
- * 2. Mjolnir Throw spinning hammer + electric wake + summon-back catch
- * 3. Lightning Slam ascent lightning bolts (random ground points -> Thor) + huge thunder ground impact
- * 4. Lightning Storm Beam: T-pose sky-to-Thor lightning channeling + forward animated beam made
- *    of thin connected rectangular lightning segments with irregular movement & randomized branching
+ * 1. Mjolnir Combo electric slashes, arcs & thunder hits
+ * 2. Mjolnir Throw spinning hammer + HDR lightning RobloxTrail + summon-back catch
+ * 3. Lightning Slam ascent lightning bolts + Bifrost rune ground impact + shockwave cones
+ * 4. Lightning Storm Beam: T-pose sky-to-Thor lightning channeling + dual HDR RobloxBeam core
+ *    paired with jagged rectangular lightning & randomized branching arcs
  */
 export class ThorVfxSystem {
   public readonly group = new THREE.Group();
 
-  // Spinning thrown Mjolnir
+  private readonly particlePool = new RobloxParticlePool(260, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(14, 16);
+
+  // Spinning thrown Mjolnir + RobloxTrail
   private readonly hammerRig: MjolnirRig;
   private readonly hammerWrapper = new THREE.Group();
   private readonly hammerGlow: THREE.Mesh;
   private readonly hammerGlowMat: THREE.MeshBasicMaterial;
-  private readonly hammerTrailPts: THREE.Vector3[] = [];
-  private readonly hammerTrailArr = new Float32Array(HAMMER_TRAIL_POINTS * 3);
-  private readonly hammerTrailGeo: THREE.BufferGeometry;
-  private readonly hammerTrailMat: THREE.LineBasicMaterial;
-  private readonly hammerTrailLine: THREE.Line;
+  private readonly hammerTrail: RobloxTrail;
 
   private throwPhase: MjolnirThrowPhase = 'idle';
   private throwElapsed = 0;
@@ -66,13 +61,17 @@ export class ThorVfxSystem {
   private hammerTargetId: string | null = null;
   private hammerAimDest = new THREE.Vector3();
   private hammerHitSent = false;
+  private hammerSparkAccum = 0;
 
   // Ascent / Channel body aura ring
   private readonly auraGroup = new THREE.Group();
   private readonly auraRingMat: THREE.MeshBasicMaterial;
 
-  // Lightning Storm Beam Pool (connected thin rectangular BoxGeometry segments)
+  // Lightning Storm Beam Pool (RobloxBeams + crisp jagged rectangular segments)
   private readonly beamGroup = new THREE.Group();
+  private readonly stormEnergyBeam: RobloxBeam;
+  private readonly stormLightningBeam: RobloxBeam;
+  private readonly stormBranchBeams: RobloxBeam[] = [];
   private readonly rectUnitGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly mainCoreMat: THREE.MeshBasicMaterial;
   private readonly mainGlowMat: THREE.MeshBasicMaterial;
@@ -87,35 +86,40 @@ export class ThorVfxSystem {
     active: boolean;
   }> = [];
   private beamRegenTimer = 0;
+  private beamSparkAccum = 0;
 
-  // Transient explosions, sparks & ground-to-Thor / sky-to-enemy jagged bolts
-  private readonly flashes: ElectricFlash[] = [];
-  private readonly sparks: ElectricSpark[] = [];
+  // Transient jagged bolts & Bifrost rune decals
   private readonly transientBolts: TransientBolt[] = [];
-
-  private readonly ringGeo = new THREE.RingGeometry(0.42, 0.78, 30);
-  private readonly sphereGeo = new THREE.SphereGeometry(0.35, 12, 10);
-  private readonly sparkGeo = new THREE.BoxGeometry(0.055, 0.055, 0.24);
+  private readonly runeFlashes: BifrostRuneFlash[] = [];
+  private readonly runePlaneGeo = new THREE.PlaneGeometry(1, 1);
 
   private time = 0;
   private readonly _tmpA = new THREE.Vector3();
   private readonly _tmpB = new THREE.Vector3();
   private readonly _tmpC = new THREE.Vector3();
+  private readonly _tmpD = new THREE.Vector3();
+  private readonly _tmpE = new THREE.Vector3();
   private readonly _tmpMid = new THREE.Vector3();
   private readonly _tmpRight = new THREE.Vector3();
   private readonly _tmpUp = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpRot = new THREE.Euler();
   private readonly _worldUp = new THREE.Vector3(0, 1, 0);
 
   constructor() {
+    this.runePlaneGeo.rotateX(-Math.PI * 0.5);
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
+
     this.hammerRig = buildMjolnirGroup(1.06);
     this.hammerWrapper.add(this.hammerRig.group);
 
     this.hammerGlowMat = new THREE.MeshBasicMaterial({
-      color: '#7CE4FF',
+      color: new THREE.Color('#7CE4FF').multiplyScalar(1.9),
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.hammerGlow = new THREE.Mesh(
       new THREE.SphereGeometry(0.42, 12, 10),
@@ -126,64 +130,104 @@ export class ThorVfxSystem {
     this.hammerWrapper.visible = false;
     this.group.add(this.hammerWrapper);
 
-    for (let i = 0; i < HAMMER_TRAIL_POINTS; i++) {
-      this.hammerTrailPts.push(new THREE.Vector3());
-    }
-    this.hammerTrailGeo = new THREE.BufferGeometry();
-    this.hammerTrailGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(this.hammerTrailArr, 3),
-    );
-    this.hammerTrailMat = new THREE.LineBasicMaterial({
-      color: '#7CE4FF',
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    this.hammerTrail = new RobloxTrail({
+      maxPoints: 20,
+      width: 0.46,
+      colorStart: '#FFFFFF',
+      colorEnd: '#38BDF8',
+      glow: 2.2,
+      opacity: 0.94,
+      lifetime: 0.3,
+      texture: 'lightning',
     });
-    this.hammerTrailLine = new THREE.Line(this.hammerTrailGeo, this.hammerTrailMat);
-    this.hammerTrailLine.visible = false;
-    this.hammerTrailLine.frustumCulled = false;
-    this.group.add(this.hammerTrailLine);
+    this.group.add(this.hammerTrail.mesh);
 
     // Body lightning aura ring
     this.auraRingMat = new THREE.MeshBasicMaterial({
-      color: '#7CE4FF',
+      color: new THREE.Color('#7CE4FF').multiplyScalar(1.85),
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
-    const auraRingA = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.035, 6, 24), this.auraRingMat);
+    const auraRingA = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.038, 6, 24), this.auraRingMat);
     auraRingA.rotation.x = Math.PI * 0.44;
-    const auraRingB = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.028, 6, 20), this.auraRingMat);
+    const auraRingB = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.03, 6, 20), this.auraRingMat);
     auraRingB.rotation.set(Math.PI * 0.35, 0, Math.PI * 0.32);
     this.auraGroup.add(auraRingA, auraRingB);
     this.auraGroup.visible = false;
     this.group.add(this.auraGroup);
 
-    // Lightning Storm Beam rectangular segment pool
+    // Storm Beam primary HDR RobloxBeams + crackling branches
+    this.stormEnergyBeam = new RobloxBeam({
+      texture: 'energy',
+      color0: '#FFFFFF',
+      color1: '#38BDF8',
+      width0: 0.42,
+      width1: 0.58,
+      glow: 2.25,
+      opacity: 0.94,
+      segments: 18,
+      textureSpeed: 9.5,
+      textureRepeat: 3.0,
+    });
+    this.stormLightningBeam = new RobloxBeam({
+      texture: 'lightning',
+      color0: '#E0FAFF',
+      color1: '#60D8FF',
+      width0: 0.54,
+      width1: 0.68,
+      glow: 2.4,
+      opacity: 0.88,
+      segments: 18,
+      textureSpeed: 13.0,
+      textureRepeat: 2.4,
+    });
+    this.beamGroup.add(this.stormEnergyBeam.mesh, this.stormLightningBeam.mesh);
+
+    for (let i = 0; i < 4; i++) {
+      const bBeam = new RobloxBeam({
+        texture: 'lightning',
+        color0: '#FFFFFF',
+        color1: '#38BDF8',
+        width0: 0.18,
+        width1: 0.08,
+        glow: 2.2,
+        opacity: 0.9,
+        segments: 6,
+        textureSpeed: 11,
+        textureRepeat: 1.5,
+      });
+      this.stormBranchBeams.push(bBeam);
+      this.beamGroup.add(bBeam.mesh);
+    }
+
+    // Lightning Storm Beam rectangular segment pool for crisp pixel jagged core
     this.mainCoreMat = new THREE.MeshBasicMaterial({
-      color: '#FFFFFF',
+      color: new THREE.Color('#FFFFFF').multiplyScalar(2.15),
       transparent: true,
       opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.mainGlowMat = new THREE.MeshBasicMaterial({
-      color: '#38BDF8',
+      color: new THREE.Color('#38BDF8').multiplyScalar(1.85),
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.68,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.branchMat = new THREE.MeshBasicMaterial({
-      color: '#7CE4FF',
+      color: new THREE.Color('#7CE4FF').multiplyScalar(1.95),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
 
     for (let i = 0; i <= BEAM_MAIN_SEGMENTS; i++) {
@@ -235,6 +279,7 @@ export class ThorVfxSystem {
     this.throwElapsed = 0;
     this.summonWaitTimer = 0;
     this.hammerHitSent = false;
+    this.hammerSparkAccum = 0;
     this.hammerPos.copy(startPos);
     this.hammerPrevPos.copy(startPos);
     this.hammerTargetId = targetId;
@@ -247,24 +292,33 @@ export class ThorVfxSystem {
       this.hammerDir.normalize();
     }
 
-    for (let i = 0; i < HAMMER_TRAIL_POINTS; i++) {
-      this.hammerTrailPts[i].copy(startPos);
-      this.hammerTrailArr[i * 3] = startPos.x;
-      this.hammerTrailArr[i * 3 + 1] = startPos.y;
-      this.hammerTrailArr[i * 3 + 2] = startPos.z;
-    }
-    this.hammerTrailGeo.attributes.position.needsUpdate = true;
+    this.hammerTrail.reset(startPos);
     this.hammerWrapper.position.copy(startPos);
     this.hammerWrapper.visible = true;
-    this.hammerTrailLine.visible = true;
+    this.impactPool.spawnShockRing(startPos, '#7CE4FF', 0.25, 1.5, 0.7, 0.22, 1.9, this.hammerDir);
   }
 
   public spawnComboSlash(pos: THREE.Vector3, forward: THREE.Vector3, step: 1 | 2 | 3): void {
-    const scale = step === 3 ? 3.2 : step === 2 ? 2.1 : 1.7;
+    const scale = step === 3 ? 3.2 : step === 2 ? 2.15 : 1.75;
     const hitCenter = this._tmpA.copy(pos).addScaledVector(forward, 1.05);
     hitCenter.y += 1.05;
+
+    const yaw = Math.atan2(forward.x, forward.z);
+    const roll = step === 3 ? 0.55 : step === 2 ? -0.45 : 0.35;
+    this._tmpRot.set(0.22, yaw + Math.PI, roll);
+    this.impactPool.spawnSlash(
+      hitCenter,
+      this._tmpRot,
+      step === 3 ? '#FFFFFF' : '#6CE2FF',
+      0.55,
+      scale * 0.92,
+      step === 3 ? 0.28 : 0.22,
+      step % 2 === 0 ? -11 : 11,
+      2.15,
+    );
+
     this.spawnThunderBurst(hitCenter, scale, step === 3 ? 0.42 : 0.28);
-    // Quick crackling arc bolt across strike plane
+
     const side = this._tmpB.set(-forward.z, 0, forward.x).normalize();
     const pStart = hitCenter.clone().addScaledVector(side, -1.1 * (step === 3 ? 1.4 : 1));
     const pEnd = hitCenter.clone().addScaledVector(side, 1.1 * (step === 3 ? 1.4 : 1));
@@ -276,76 +330,51 @@ export class ThorVfxSystem {
   }
 
   public spawnThunderBurst(pos: THREE.Vector3, maxScale = 2.6, duration = 0.34): void {
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#6CE2FF',
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
-    ring.position.copy(pos);
-    ring.rotation.x = -Math.PI * 0.5;
-    ring.scale.setScalar(0.45);
-    this.group.add(ring);
+    this.impactPool.spawnShockRing(pos, '#56D4FF', 0.35, maxScale, 1.1, duration, 2.1);
+    this.impactPool.spawnShockRing(pos, '#FFFFFF', 0.25, maxScale * 0.65, 0.7, duration * 0.75, 2.25);
 
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: '#E6FAFF',
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(this.sphereGeo, coreMat);
-    core.position.copy(pos);
-    core.scale.setScalar(0.5);
-    this.group.add(core);
-
-    this.flashes.push({
-      ring,
-      ringMat,
-      core,
-      coreMat,
-      age: 0,
-      maxAge: duration,
-      maxScale,
+    this._tmpVel.set(0, 0, 0);
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos,
+      vel: this._tmpVel,
+      life: 0.22,
+      sizeStart: 0.85,
+      sizeEnd: maxScale * 0.9,
+      colorStart: '#FFFFFF',
+      colorEnd: '#56D4FF',
+      glow: 2.3,
     });
 
-    const count = maxScale > 4 ? 22 : maxScale > 2.5 ? 14 : 8;
+    const count = maxScale > 4 ? 26 : maxScale > 2.5 ? 16 : 10;
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#FFFFFF' : '#56D4FF',
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.copy(pos);
       const theta = Math.random() * Math.PI * 2;
       const phi = (Math.random() - 0.25) * Math.PI * 0.65;
       const spd = (maxScale > 4 ? 13 : 8.5) * (0.55 + Math.random() * 0.7);
-      const vel = new THREE.Vector3(
+      this._tmpVel.set(
         Math.cos(theta) * Math.cos(phi) * spd,
         Math.sin(phi) * spd + 2.4,
         Math.sin(theta) * Math.cos(phi) * spd,
       );
-      this._tmpC.copy(pos).add(vel);
-      mesh.lookAt(this._tmpC);
-      this.group.add(mesh);
-      this.sparks.push({
-        mesh,
-        mat,
-        vel,
-        age: 0,
-        maxAge: 0.24 + Math.random() * 0.18,
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'bolt' : 'spark',
+        pos,
+        vel: this._tmpVel,
+        accel: this._tmpE.set(0, -14, 0),
+        drag: 1.4,
+        life: 0.26 + Math.random() * 0.18,
+        sizeStart: 0.28 + Math.random() * 0.14,
+        sizeEnd: 0.04,
+        colorStart: '#FFFFFF',
+        colorEnd: '#38BDF8',
+        glow: 2.15,
+        velocityStretch: 0.08,
       });
     }
   }
 
   /**
-   * Spawns a transient jagged lightning bolt made of connected thin rectangular BoxGeometry segments.
+   * Spawns a transient jagged lightning bolt made of HDR connected thin rectangular segments.
    */
   public spawnJaggedBolt(
     start: THREE.Vector3,
@@ -358,13 +387,13 @@ export class ThorVfxSystem {
     const segments: THREE.Mesh[] = [];
     const mats: THREE.MeshBasicMaterial[] = [];
 
-    const totalVec = new THREE.Vector3().subVectors(end, start);
+    const totalVec = this._tmpB.subVectors(end, start);
     const totalLen = Math.max(0.2, totalVec.length());
-    const dir = totalVec.clone().divideScalar(totalLen);
-    const perpA = new THREE.Vector3(-dir.z, 0.2, dir.x);
+    const dir = this._tmpC.copy(totalVec).divideScalar(totalLen);
+    const perpA = this._tmpD.set(-dir.z, 0.2, dir.x);
     if (perpA.lengthSq() < 1e-4) perpA.set(1, 0, 0);
     perpA.normalize();
-    const perpB = new THREE.Vector3().crossVectors(dir, perpA).normalize();
+    const perpB = this._tmpE.crossVectors(dir, perpA).normalize();
 
     let prev = start.clone();
     for (let i = 1; i <= segCount; i++) {
@@ -377,11 +406,12 @@ export class ThorVfxSystem {
       }
 
       const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#FFFFFF' : colorHex,
+        color: new THREE.Color(i % 2 === 0 ? '#FFFFFF' : colorHex).multiplyScalar(2.05),
         transparent: true,
         opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const mesh = new THREE.Mesh(this.rectUnitGeo, mat);
       this.orientRectSegment(mesh, prev, curr, thickness);
@@ -415,8 +445,32 @@ export class ThorVfxSystem {
   }
 
   public spawnSlamImpact(pos: THREE.Vector3, radius: number): void {
-    this.spawnThunderBurst(pos, radius * 0.96, 0.48);
-    this.spawnThunderBurst(pos, radius * 0.56, 0.3);
+    this.spawnThunderBurst(pos, radius * 1.02, 0.48);
+    this.spawnThunderBurst(pos, radius * 0.62, 0.32);
+
+    // Bifrost pixel rune shock decal on the ground
+    const runeMat = new THREE.MeshBasicMaterial({
+      map: getPixelMandalaTexture(),
+      color: new THREE.Color('#7CE4FF').multiplyScalar(1.95),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const runeMesh = new THREE.Mesh(this.runePlaneGeo, runeMat);
+    runeMesh.position.set(pos.x, pos.y + 0.06, pos.z);
+    runeMesh.scale.setScalar(1.2);
+    this.group.add(runeMesh);
+    this.runeFlashes.push({
+      mesh: runeMesh,
+      mat: runeMat,
+      age: 0,
+      maxAge: 0.65,
+      maxScale: radius * 1.45,
+    });
+
     const skyStart = new THREE.Vector3(pos.x, pos.y + 16, pos.z);
     this.spawnJaggedBolt(skyStart, pos, 0.16, 12, 0.4, '#9BEBFF');
     for (let i = 0; i < 4; i++) {
@@ -453,8 +507,8 @@ export class ThorVfxSystem {
   }
 
   /**
-   * Updates Thor's forward Lightning Storm Beam built strictly of thin, connected rectangular
-   * segments with irregular continuous jitter and randomized branching.
+   * Updates Thor's forward Lightning Storm Beam built from dual HDR RobloxBeams,
+   * jagged pixel lightning core segments, and crackling randomized branches.
    */
   public updateStormBeam(
     active: boolean,
@@ -465,17 +519,27 @@ export class ThorVfxSystem {
   ): void {
     if (!active) {
       this.beamGroup.visible = false;
+      this.beamSparkAccum = 0;
       return;
     }
 
     this.beamGroup.visible = true;
-    this.beamRegenTimer -= dt;
+    const safeDt = Math.min(dt, 0.05);
+    this.beamRegenTimer -= safeDt;
     const regenStep = this.beamRegenTimer <= 0;
     if (regenStep) {
       this.beamRegenTimer = 0.036;
     }
 
-    // Build orthonormal basis perpendicular to beam direction
+    const pulse = 1 + Math.sin(this.time * 42) * 0.14;
+    this._tmpA.copy(origin).addScaledVector(dir, beamLength);
+    this.stormEnergyBeam.width0 = 0.38 * pulse;
+    this.stormEnergyBeam.width1 = 0.56 * pulse;
+    this.stormLightningBeam.width0 = 0.52 * pulse;
+    this.stormLightningBeam.width1 = 0.68 * pulse;
+    this.stormEnergyBeam.updatePoints(origin, this._tmpA, safeDt);
+    this.stormLightningBeam.updatePoints(origin, this._tmpA, safeDt, undefined, undefined, 0.22);
+
     this._tmpRight.crossVectors(dir, this._worldUp);
     if (this._tmpRight.lengthSq() < 1e-4) {
       this._tmpRight.set(1, 0, 0);
@@ -484,7 +548,6 @@ export class ThorVfxSystem {
     }
     this._tmpUp.crossVectors(this._tmpRight, dir).normalize();
 
-    // Update main connected spine nodes
     this.beamNodes[0].copy(origin);
     const stepLen = beamLength / BEAM_MAIN_SEGMENTS;
     for (let i = 1; i <= BEAM_MAIN_SEGMENTS; i++) {
@@ -506,42 +569,39 @@ export class ThorVfxSystem {
     for (let i = 0; i < BEAM_MAIN_SEGMENTS; i++) {
       const p0 = this.beamNodes[i];
       const p1 = this.beamNodes[i + 1];
-      const coreThickness = 0.072 + Math.sin(this.time * 52 + i) * 0.015;
-      const glowThickness = coreThickness * 2.15;
+      const coreThickness = 0.078 + Math.sin(this.time * 52 + i) * 0.016;
+      const glowThickness = coreThickness * 2.25;
       this.orientRectSegment(this.beamMainCores[i], p0, p1, coreThickness);
       this.orientRectSegment(this.beamMainGlows[i], p0, p1, glowThickness);
     }
 
-    // Randomized flickering secondary branches sprouting from spine nodes
     for (let b = 0; b < BEAM_BRANCH_COUNT; b++) {
       const br = this.branchData[b];
       if (regenStep) {
-        br.active = Math.random() < 0.72;
+        br.active = Math.random() < 0.75;
         if (br.active) {
           br.anchorIdx = 1 + Math.floor(Math.random() * (BEAM_MAIN_SEGMENTS - 2));
           const anchor = this.beamNodes[br.anchorIdx];
           br.nodes[0].copy(anchor);
           const angle = Math.random() * Math.PI * 2;
-          const outDir = new THREE.Vector3()
+          const outDir = this._tmpB
             .copy(dir)
             .multiplyScalar(0.75 + Math.random() * 0.45)
             .addScaledVector(this._tmpRight, Math.cos(angle) * (0.65 + Math.random() * 0.85))
             .addScaledVector(this._tmpUp, Math.sin(angle) * (0.65 + Math.random() * 0.85))
             .normalize();
           const bLen = 1.6 + Math.random() * 2.2;
-          let cur = anchor.clone();
+          this._tmpC.copy(anchor);
           for (let s = 1; s <= BEAM_BRANCH_SEGS; s++) {
-            cur = cur
-              .clone()
+            this._tmpC
               .addScaledVector(outDir, bLen / BEAM_BRANCH_SEGS)
               .addScaledVector(this._tmpRight, (Math.random() - 0.5) * 0.42)
               .addScaledVector(this._tmpUp, (Math.random() - 0.5) * 0.42);
-            br.nodes[s].copy(cur);
+            br.nodes[s].copy(this._tmpC);
           }
         }
       } else if (br.active) {
-        // Keep branch root pinned to moving spine node
-        const delta = this._tmpA.subVectors(this.beamNodes[br.anchorIdx], br.nodes[0]);
+        const delta = this._tmpB.subVectors(this.beamNodes[br.anchorIdx], br.nodes[0]);
         for (let s = 0; s <= BEAM_BRANCH_SEGS; s++) {
           br.nodes[s].add(delta);
         }
@@ -551,14 +611,54 @@ export class ThorVfxSystem {
         const mesh = this.beamBranchSegs[b * BEAM_BRANCH_SEGS + s];
         mesh.visible = br.active;
         if (br.active) {
-          const thick = 0.045 * (1 - s * 0.22);
+          const thick = 0.048 * (1 - s * 0.22);
           this.orientRectSegment(mesh, br.nodes[s], br.nodes[s + 1], thick);
+        }
+      }
+
+      if (b < this.stormBranchBeams.length) {
+        const bBeam = this.stormBranchBeams[b];
+        bBeam.mesh.visible = br.active;
+        if (br.active) {
+          bBeam.updatePoints(
+            br.nodes[0],
+            br.nodes[BEAM_BRANCH_SEGS],
+            safeDt,
+            br.nodes[1],
+            br.nodes[2],
+            0.16,
+          );
         }
       }
     }
 
+    this.beamSparkAccum += safeDt * 38;
+    while (this.beamSparkAccum >= 1) {
+      this.beamSparkAccum -= 1;
+      const frac = Math.random();
+      this._tmpC.copy(origin).addScaledVector(dir, frac * beamLength);
+      this._tmpVel.set(
+        (Math.random() - 0.5) * 5.2,
+        (Math.random() - 0.5) * 5.2,
+        (Math.random() - 0.5) * 5.2,
+      );
+      this.particlePool.emit({
+        sprite: Math.random() > 0.4 ? 'bolt' : 'spark',
+        pos: this._tmpC,
+        vel: this._tmpVel,
+        drag: 2.0,
+        life: 0.22,
+        sizeStart: 0.28,
+        sizeEnd: 0.04,
+        colorStart: '#FFFFFF',
+        colorEnd: '#38BDF8',
+        glow: 2.2,
+        velocityStretch: 0.07,
+      });
+    }
+
     this.mainCoreMat.opacity = 0.88 + Math.sin(this.time * 60) * 0.12;
-    this.mainGlowMat.opacity = 0.48 + Math.cos(this.time * 48) * 0.16;
+    this.mainGlowMat.opacity = 0.52 + Math.cos(this.time * 48) * 0.16;
   }
 
   private orientRectSegment(
@@ -587,16 +687,19 @@ export class ThorVfxSystem {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
 
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
     if (auraActive) {
       this.auraGroup.visible = true;
       this.auraGroup.position.set(playerPos.x, playerPos.y + 1.05, playerPos.z);
       this.auraGroup.rotation.y += safeDt * 12;
-      this.auraRingMat.opacity = 0.45 + Math.sin(this.time * 28) * 0.18;
+      this.auraRingMat.opacity = 0.52 + Math.sin(this.time * 28) * 0.18;
     } else {
       this.auraGroup.visible = false;
     }
 
-    // 1. Update Mjolnir Throw
+    // 1. Update Mjolnir Throw + HDR lightning trail
     if (this.throwPhase !== 'idle') {
       this.throwElapsed += safeDt;
       this.hammerPrevPos.copy(this.hammerPos);
@@ -651,7 +754,6 @@ export class ThorVfxSystem {
           onHammerSummonStart();
         }
       } else if (this.throwPhase === 'summon-wait') {
-        // Brief pause after impact while Thor raises his right hand to summon Mjolnir back
         this.summonWaitTimer -= safeDt;
         this.hammerWrapper.rotation.z += safeDt * 18;
         if (this.summonWaitTimer <= 0) {
@@ -675,7 +777,7 @@ export class ThorVfxSystem {
         if (dist <= 1.05 || this.throwElapsed >= 3.0) {
           this.throwPhase = 'idle';
           this.hammerWrapper.visible = false;
-          this.hammerTrailLine.visible = false;
+          this.hammerTrail.update(safeDt, false, this.hammerPos);
           this.spawnThunderBurst(playerRightHandPos, 1.45, 0.24);
           onHammerCatch();
         }
@@ -685,18 +787,28 @@ export class ThorVfxSystem {
         this.hammerWrapper.position.copy(this.hammerPos);
         this.hammerWrapper.rotation.x += safeDt * 24;
         this.hammerWrapper.rotation.y += safeDt * 12;
+        this.hammerTrail.update(safeDt, true, this.hammerPos);
 
-        for (let i = HAMMER_TRAIL_POINTS - 1; i > 0; i--) {
-          this.hammerTrailPts[i].copy(this.hammerTrailPts[i - 1]);
+        this.hammerSparkAccum += safeDt * 30;
+        while (this.hammerSparkAccum >= 1) {
+          this.hammerSparkAccum -= 1;
+          this._tmpVel.set(
+            (Math.random() - 0.5) * 3.0,
+            (Math.random() - 0.5) * 3.0,
+            (Math.random() - 0.5) * 3.0,
+          );
+          this.particlePool.emit({
+            sprite: 'bolt',
+            pos: this.hammerPos,
+            vel: this._tmpVel,
+            life: 0.22,
+            sizeStart: 0.24,
+            sizeEnd: 0.04,
+            colorStart: '#FFFFFF',
+            colorEnd: '#38BDF8',
+            glow: 2.1,
+          });
         }
-        this.hammerTrailPts[0].copy(this.hammerPos);
-        for (let i = 0; i < HAMMER_TRAIL_POINTS; i++) {
-          const pt = this.hammerTrailPts[i];
-          this.hammerTrailArr[i * 3] = pt.x;
-          this.hammerTrailArr[i * 3 + 1] = pt.y;
-          this.hammerTrailArr[i * 3 + 2] = pt.z;
-        }
-        this.hammerTrailGeo.attributes.position.needsUpdate = true;
       }
     }
 
@@ -719,40 +831,21 @@ export class ThorVfxSystem {
       }
     }
 
-    // 3. Update Electric Flashes
-    for (let i = this.flashes.length - 1; i >= 0; i--) {
-      const f = this.flashes[i];
-      f.age += safeDt;
-      const t = f.age / f.maxAge;
+    // 3. Update Bifrost Rune Slam Flashes
+    for (let i = this.runeFlashes.length - 1; i >= 0; i--) {
+      const rf = this.runeFlashes[i];
+      rf.age += safeDt;
+      const t = rf.age / rf.maxAge;
       if (t >= 1) {
-        this.group.remove(f.ring, f.core);
-        f.ringMat.dispose();
-        f.coreMat.dispose();
-        this.flashes.splice(i, 1);
-        continue;
+        this.group.remove(rf.mesh);
+        rf.mat.dispose();
+        this.runeFlashes.splice(i, 1);
+      } else {
+        const ease = 1 - Math.pow(1 - t, 3);
+        rf.mesh.scale.setScalar(1.2 + ease * rf.maxScale);
+        rf.mesh.rotation.y += safeDt * 2.5;
+        rf.mat.opacity = 0.92 * Math.pow(1 - t, 1.4);
       }
-      const ease = 1 - Math.pow(1 - t, 2.2);
-      f.ring.scale.setScalar(0.45 + ease * f.maxScale);
-      f.ringMat.opacity = (1 - t) * 0.92;
-      f.core.scale.setScalar(0.5 + ease * f.maxScale * 0.45);
-      f.coreMat.opacity = Math.max(0, 1 - t * 1.4) * 0.9;
-    }
-
-    // 4. Update Electric Sparks
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      s.age += safeDt;
-      const t = s.age / s.maxAge;
-      if (t >= 1) {
-        this.group.remove(s.mesh);
-        s.mat.dispose();
-        this.sparks.splice(i, 1);
-        continue;
-      }
-      s.vel.y -= 15 * safeDt;
-      s.mesh.position.addScaledVector(s.vel, safeDt);
-      s.mat.opacity = 1 - t;
-      s.mesh.scale.setScalar(1 - t * 0.45);
     }
   }
 
@@ -760,9 +853,11 @@ export class ThorVfxSystem {
     this.throwPhase = 'idle';
     this.hammerTargetId = null;
     this.hammerWrapper.visible = false;
-    this.hammerTrailLine.visible = false;
+    this.hammerTrail.reset();
     this.auraGroup.visible = false;
     this.beamGroup.visible = false;
+    this.particlePool.clear();
+    this.impactPool.clear();
 
     for (const tb of this.transientBolts) {
       for (let s = 0; s < tb.segments.length; s++) {
@@ -772,34 +867,31 @@ export class ThorVfxSystem {
     }
     this.transientBolts.length = 0;
 
-    for (const f of this.flashes) {
-      this.group.remove(f.ring, f.core);
-      f.ringMat.dispose();
-      f.coreMat.dispose();
+    for (const rf of this.runeFlashes) {
+      this.group.remove(rf.mesh);
+      rf.mat.dispose();
     }
-    this.flashes.length = 0;
-
-    for (const s of this.sparks) {
-      this.group.remove(s.mesh);
-      s.mat.dispose();
-    }
-    this.sparks.length = 0;
+    this.runeFlashes.length = 0;
   }
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.hammerRig.dispose();
     this.hammerGlowMat.dispose();
     this.hammerGlow.geometry.dispose();
-    this.hammerTrailGeo.dispose();
-    this.hammerTrailMat.dispose();
+    this.hammerTrail.dispose();
+    this.stormEnergyBeam.dispose();
+    this.stormLightningBeam.dispose();
+    for (const bBeam of this.stormBranchBeams) {
+      bBeam.dispose();
+    }
     this.auraRingMat.dispose();
     this.rectUnitGeo.dispose();
+    this.runePlaneGeo.dispose();
     this.mainCoreMat.dispose();
     this.mainGlowMat.dispose();
     this.branchMat.dispose();
-    this.ringGeo.dispose();
-    this.sphereGeo.dispose();
-    this.sparkGeo.dispose();
   }
 }

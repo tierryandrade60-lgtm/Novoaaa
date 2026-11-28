@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+  getPixelChaosBeamTexture,
+} from './robloxVfxCore';
 
 export const AGATHA_EXPLOSION_RADIUS = 6.0;
 export const AGATHA_BOLT_SPLASH_RADIUS = 2.6;
@@ -101,23 +108,27 @@ export class HandAgathaAura {
 
     this.orbMat = new THREE.SpriteMaterial({
       map: this.orbTex,
+      color: new THREE.Color('#D870FF').multiplyScalar(1.75),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.86,
+      toneMapped: false,
+      opacity: 0.9,
     });
     this.ringMat = new THREE.SpriteMaterial({
       map: this.ringTex,
+      color: new THREE.Color('#A82CFF').multiplyScalar(1.65),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.88,
+      toneMapped: false,
+      opacity: 0.9,
     });
     this.smokeMat = new THREE.SpriteMaterial({
       map: this.smokeTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.56,
+      opacity: 0.62,
     });
 
     this.orb = new THREE.Sprite(this.orbMat);
@@ -173,6 +184,7 @@ interface PurpleBoltInstance {
   core: THREE.Mesh;
   halo: THREE.Sprite;
   smokeAura: THREE.Sprite;
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   prevPos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -197,27 +209,26 @@ interface AgathaSmokeExplosion {
 interface ActiveDrainBeam {
   id: string;
   targetId: string;
-  outerBeam: THREE.Mesh;
-  innerBeam: THREE.Mesh;
+  mainBeam: RobloxBeam;
+  tendrilBeam: RobloxBeam;
   handOrb: THREE.Sprite;
   targetOrb: THREE.Sprite;
-  wisps: THREE.Sprite[];
   elapsed: number;
   duration: number;
+  wispAccum: number;
 }
 
 interface ActiveAbsorbTendril {
   id: string;
   targetId: string;
-  strandsOuter: THREE.Mesh[];
-  strandsInner: THREE.Mesh[];
+  strandBeams: RobloxBeam[];
   chestOrb: THREE.Sprite;
   leftHandOrb: THREE.Sprite;
   rightHandOrb: THREE.Sprite;
   sourceOrb: THREE.Sprite;
-  wisps: THREE.Sprite[];
   elapsed: number;
   duration: number;
+  wispAccum: number;
 }
 
 export class AgathaVfxSystem {
@@ -226,6 +237,10 @@ export class AgathaVfxSystem {
   private readonly smokeTex: THREE.CanvasTexture;
   private readonly orbTex: THREE.CanvasTexture;
   private readonly ringTex: THREE.CanvasTexture;
+
+  private readonly particlePool: RobloxParticlePool;
+  private readonly darkSmokePool: RobloxParticlePool;
+  private readonly impactPool: RobloxImpactMeshPool;
 
   private readonly flightMistPool: MistParticle[] = [];
   private readonly smokePool: MistParticle[] = [];
@@ -254,16 +269,26 @@ export class AgathaVfxSystem {
   private animTime = 0;
 
   private readonly _tmpDir = new THREE.Vector3();
+  private readonly _tmpSide = new THREE.Vector3();
   private readonly _tmpStart = new THREE.Vector3();
   private readonly _tmpEnd = new THREE.Vector3();
   private readonly _tmpMid = new THREE.Vector3();
+  private readonly _tmpCtrl0 = new THREE.Vector3();
+  private readonly _tmpCtrl1 = new THREE.Vector3();
   private readonly _tmpWispOff = new THREE.Vector3();
   private readonly _tmpSpawnPos = new THREE.Vector3();
   private readonly _tmpSpawnVel = new THREE.Vector3();
+  private readonly _tmpLeftHand = new THREE.Vector3();
+  private readonly _tmpRightHand = new THREE.Vector3();
+  private readonly _tmpEuler = new THREE.Euler();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _quat = new THREE.Quaternion();
 
   constructor() {
+    this.particlePool = new RobloxParticlePool(220, THREE.AdditiveBlending, 5);
+    this.darkSmokePool = new RobloxParticlePool(120, THREE.NormalBlending, 4);
+    this.impactPool = new RobloxImpactMeshPool(12, 12);
+    this.group.add(this.darkSmokePool.mesh, this.particlePool.mesh, this.impactPool.group);
     this.smokeTex = createPurpleMistTexture(
       'rgba(104, 24, 165, 0.88)',
       'rgba(58, 10, 96, 0.65)',
@@ -429,13 +454,15 @@ export class AgathaVfxSystem {
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
+        color: new THREE.Color('#CE6CFF').multiplyScalar(1.85),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        opacity: 0.94,
+        toneMapped: false,
+        opacity: 0.96,
       }),
     );
-    halo.scale.setScalar(0.84);
+    halo.scale.setScalar(0.88);
 
     const smokeAura = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -445,16 +472,30 @@ export class AgathaVfxSystem {
         opacity: 0.85,
       }),
     );
-    smokeAura.scale.setScalar(1.05);
+    smokeAura.scale.setScalar(1.08);
 
     grp.add(smokeAura, core, halo);
     this.group.add(grp);
+
+    const trail = new RobloxTrail({
+      maxPoints: 18,
+      width: 0.48,
+      colorStart: '#E89CFF',
+      colorEnd: '#5E0EB8',
+      glow: 2.05,
+      opacity: 0.94,
+      lifetime: 0.24,
+      texture: 'chaos',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
 
     this.bolts.push({
       group: grp,
       core,
       halo,
       smokeAura,
+      trail,
       pos: origin.clone(),
       prevPos: origin.clone(),
       vel: dir.clone().multiplyScalar(27),
@@ -473,14 +514,61 @@ export class AgathaVfxSystem {
     const grp = new THREE.Group();
     grp.position.set(center.x, Math.max(center.y, 0.68), center.z);
 
+    this.impactPool.spawnShockRing(
+      this._tmpSpawnPos.set(center.x, Math.max(0.08, center.y - 0.35), center.z),
+      '#A82CFF',
+      0.5,
+      maxRadius * 1.15,
+      1.35,
+      life * 0.78,
+      2.1,
+    );
+    this._tmpEuler.set(0.15, Math.random() * Math.PI * 2, -0.2);
+    this.impactPool.spawnSlash(grp.position, this._tmpEuler, '#DE8CFF', 0.8, maxRadius * 1.05, 0.32, 11, 2.1);
+
+    for (let p = 0; p < 28; p++) {
+      const a = (p / 28) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = maxRadius * (1.2 + Math.random() * 1.4);
+      this._tmpSpawnVel.set(Math.cos(a) * spd, 0.8 + Math.random() * 3.4, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: p % 3 === 0 ? 'chaos' : p % 4 === 0 ? 'starburst' : 'spark',
+        pos: grp.position,
+        vel: this._tmpSpawnVel,
+        colorStart: '#E8A4FF',
+        colorEnd: '#580C9E',
+        glow: 2.1,
+        sizeStart: p % 3 === 0 ? 0.68 : 0.36,
+        sizeEnd: 0.08,
+        life: 0.36 + Math.random() * 0.22,
+        drag: 3.1,
+        velocityStretch: p % 3 === 0 ? 0 : 0.12,
+      });
+      if (p % 2 === 0) {
+        this.darkSmokePool.emit({
+          sprite: 'smoke',
+          pos: grp.position,
+          vel: this._tmpSpawnVel.multiplyScalar(0.55),
+          colorStart: '#4E1080',
+          colorEnd: '#160328',
+          glow: 1.0,
+          sizeStart: 0.75,
+          sizeEnd: maxRadius * 0.55,
+          opacityStart: 0.72,
+          life: life * 0.95,
+          drag: 3.2,
+        });
+      }
+    }
+
     const outerSphere = new THREE.Mesh(
       this.unitSphereGeo,
       new THREE.MeshBasicMaterial({
-        color: 0x8e24e8,
+        color: new THREE.Color(0x8e24e8).multiplyScalar(1.45),
         transparent: true,
         opacity: 0.48,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -568,35 +656,39 @@ export class AgathaVfxSystem {
   public startDrainBeam(id: string, targetId: string, duration: number): void {
     this.stopDrainBeam(id);
 
-    const outerBeam = new THREE.Mesh(
-      this.beamCylGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0x7c1ae0,
-        transparent: true,
-        opacity: 0.58,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    const innerBeam = new THREE.Mesh(
-      this.beamCylGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xefc2ff,
-        transparent: true,
-        opacity: 0.88,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
+    const mainBeam = new RobloxBeam({
+      texture: 'chaos',
+      color0: '#F4C6FF',
+      color1: '#7C1AE0',
+      width0: 0.18,
+      width1: 0.56,
+      glow: 2.2,
+      opacity: 0.95,
+      segments: 16,
+      textureSpeed: 5.0,
+      textureRepeat: 2.8,
+    });
+    const tendrilBeam = new RobloxBeam({
+      texture: 'lightning',
+      color0: '#D880FF',
+      color1: '#560CA8',
+      width0: 0.14,
+      width1: 0.42,
+      glow: 1.9,
+      opacity: 0.84,
+      segments: 16,
+      textureSpeed: 6.4,
+      textureRepeat: 3.2,
+    });
 
     const handOrb = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
+        color: new THREE.Color('#E294FF').multiplyScalar(1.85),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         opacity: 0.92,
       }),
     );
@@ -605,56 +697,38 @@ export class AgathaVfxSystem {
     const targetOrb = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
+        color: new THREE.Color('#B448FF').multiplyScalar(1.85),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         opacity: 0.86,
       }),
     );
     targetOrb.scale.setScalar(0.95);
 
-    const wisps: THREE.Sprite[] = [];
-    for (let i = 0; i < 6; i++) {
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: i % 2 === 0 ? this.orbTex : this.smokeTex,
-          transparent: true,
-          depthWrite: false,
-          blending: i % 2 === 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
-          opacity: 0.82,
-        }),
-      );
-      sp.scale.setScalar(0.48);
-      this.group.add(sp);
-      wisps.push(sp);
-    }
-
-    this.group.add(outerBeam, innerBeam, handOrb, targetOrb);
+    this.group.add(mainBeam.mesh, tendrilBeam.mesh, handOrb, targetOrb);
     this.beams.set(id, {
       id,
       targetId,
-      outerBeam,
-      innerBeam,
+      mainBeam,
+      tendrilBeam,
       handOrb,
       targetOrb,
-      wisps,
       elapsed: 0,
       duration,
+      wispAccum: 0,
     });
   }
 
   public stopDrainBeam(id: string): void {
     const beam = this.beams.get(id);
     if (!beam) return;
-    this.group.remove(beam.outerBeam, beam.innerBeam, beam.handOrb, beam.targetOrb);
-    (beam.outerBeam.material as THREE.Material).dispose();
-    (beam.innerBeam.material as THREE.Material).dispose();
+    this.group.remove(beam.mainBeam.mesh, beam.tendrilBeam.mesh, beam.handOrb, beam.targetOrb);
+    beam.mainBeam.dispose();
+    beam.tendrilBeam.dispose();
     (beam.handOrb.material as THREE.Material).dispose();
     (beam.targetOrb.material as THREE.Material).dispose();
-    for (const w of beam.wisps) {
-      this.group.remove(w);
-      (w.material as THREE.Material).dispose();
-    }
     this.beams.delete(id);
   }
 
@@ -673,24 +747,24 @@ export class AgathaVfxSystem {
 
     this._tmpStart.copy(playerHandsPos);
     this._tmpEnd.set(targetPos.x, targetPos.y + 1.05, targetPos.z);
-    this._tmpDir.copy(this._tmpEnd).sub(this._tmpStart);
-    const len = Math.max(0.2, this._tmpDir.length());
-    this._tmpMid.copy(this._tmpStart).lerp(this._tmpEnd, 0.5);
-    this._tmpDir.divideScalar(len);
-    this._quat.setFromUnitVectors(this._upAxis, this._tmpDir);
+    this._tmpDir.copy(this._tmpEnd).sub(this._tmpStart).normalize();
+    this._tmpSide.crossVectors(this._tmpDir, this._upAxis);
+    if (this._tmpSide.lengthSq() < 1e-4) this._tmpSide.set(1, 0, 0);
+    else this._tmpSide.normalize();
 
-    const outerRadius = 0.14 * pulse * ramp;
-    const innerRadius = 0.055 * pulse * ramp;
+    const sway = Math.sin(this.animTime * 7.2) * 0.26;
+    this._tmpCtrl0.lerpVectors(this._tmpStart, this._tmpEnd, 0.33).addScaledVector(this._tmpSide, sway);
+    this._tmpCtrl1.lerpVectors(this._tmpStart, this._tmpEnd, 0.67).addScaledVector(this._tmpSide, -sway * 1.15);
+    beam.mainBeam.width0 = 0.2 * pulse * ramp;
+    beam.mainBeam.width1 = 0.54 * pulse * ramp;
+    beam.mainBeam.updatePoints(this._tmpStart, this._tmpEnd, dt, this._tmpCtrl0, this._tmpCtrl1, 0.04);
 
-    beam.outerBeam.position.copy(this._tmpMid);
-    beam.outerBeam.quaternion.copy(this._quat);
-    beam.outerBeam.scale.set(outerRadius, len, outerRadius);
-    (beam.outerBeam.material as THREE.MeshBasicMaterial).opacity = 0.52 * ramp;
-
-    beam.innerBeam.position.copy(this._tmpMid);
-    beam.innerBeam.quaternion.copy(this._quat);
-    beam.innerBeam.scale.set(innerRadius, len, innerRadius);
-    (beam.innerBeam.material as THREE.MeshBasicMaterial).opacity = 0.86 * ramp;
+    const sway2 = Math.cos(this.animTime * 9.8) * 0.34;
+    this._tmpCtrl0.lerpVectors(this._tmpStart, this._tmpEnd, 0.33).addScaledVector(this._tmpSide, -sway2).y += 0.2;
+    this._tmpCtrl1.lerpVectors(this._tmpStart, this._tmpEnd, 0.67).addScaledVector(this._tmpSide, sway2).y -= 0.16;
+    beam.tendrilBeam.width0 = 0.14 * pulse * ramp;
+    beam.tendrilBeam.width1 = 0.38 * pulse * ramp;
+    beam.tendrilBeam.updatePoints(this._tmpStart, this._tmpEnd, dt, this._tmpCtrl0, this._tmpCtrl1, 0.1);
 
     beam.handOrb.position.copy(this._tmpStart);
     beam.handOrb.scale.setScalar(0.68 * ramp * pulse);
@@ -698,18 +772,25 @@ export class AgathaVfxSystem {
     beam.targetOrb.position.copy(this._tmpEnd);
     beam.targetOrb.scale.setScalar(0.92 * ramp * pulse);
 
-    // Extracted energy wisps flowing FROM target -> INTO Agatha's hands
-    for (let i = 0; i < beam.wisps.length; i++) {
-      const u = (this.animTime * 1.45 + i / beam.wisps.length) % 1;
-      const swirlAngle = this.animTime * 7 + i * 1.1;
-      const swirlR = Math.sin(u * Math.PI) * 0.22;
-      this._tmpWispOff.set(
-        Math.cos(swirlAngle) * swirlR,
-        Math.sin(swirlAngle * 0.8) * swirlR,
-        Math.sin(swirlAngle) * swirlR,
-      );
-      beam.wisps[i].position.lerpVectors(this._tmpEnd, this._tmpStart, u).add(this._tmpWispOff);
-      beam.wisps[i].scale.setScalar((0.35 + Math.sin(u * Math.PI) * 0.24) * ramp);
+    beam.wispAccum += dt;
+    if (beam.wispAccum >= 0.032) {
+      beam.wispAccum = 0;
+      const u = Math.random();
+      this._tmpWispOff.lerpVectors(this._tmpEnd, this._tmpStart, u);
+      this._tmpWispOff.addScaledVector(this._tmpSide, (Math.random() - 0.5) * 0.28);
+      this._tmpSpawnVel.copy(this._tmpDir).multiplyScalar(-3.4);
+      this.particlePool.emit({
+        sprite: Math.random() > 0.4 ? 'chaos' : 'spark',
+        pos: this._tmpWispOff,
+        vel: this._tmpSpawnVel,
+        colorStart: '#F0B8FF',
+        colorEnd: '#5A08B0',
+        glow: 2.0,
+        sizeStart: 0.28,
+        sizeEnd: 0.06,
+        life: 0.34,
+        velocityStretch: 0.1,
+      });
     }
   }
 
@@ -720,43 +801,33 @@ export class AgathaVfxSystem {
   public startAbsorbTendrils(id: string, targetId: string, duration: number): void {
     this.stopAbsorbTendrils(id);
 
-    const strandsOuter: THREE.Mesh[] = [];
-    const strandsInner: THREE.Mesh[] = [];
+    const strandBeams: RobloxBeam[] = [];
     for (let s = 0; s < 3; s++) {
-      const outer = new THREE.Mesh(
-        this.beamCylGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0x8f24f2,
-          transparent: true,
-          opacity: 0.56,
-          blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      const inner = new THREE.Mesh(
-        this.beamCylGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xf4ccff,
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      this.group.add(outer, inner);
-      strandsOuter.push(outer);
-      strandsInner.push(inner);
+      const b = new RobloxBeam({
+        texture: s === 0 ? 'chaos' : 'lightning',
+        color0: '#F4CCFF',
+        color1: '#8E24F2',
+        width0: s === 0 ? 0.3 : 0.22,
+        width1: s === 0 ? 0.16 : 0.12,
+        glow: 2.2,
+        opacity: 0.94,
+        segments: 14,
+        textureSpeed: 5.5 + s * 0.9,
+        textureRepeat: 2.4,
+      });
+      this.group.add(b.mesh);
+      strandBeams.push(b);
     }
 
     const mkOrb = (scale: number, opacity: number) => {
       const sp = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.orbTex,
+          color: new THREE.Color('#DC82FF').multiplyScalar(1.85),
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
+          toneMapped: false,
           opacity,
         }),
       );
@@ -770,54 +841,32 @@ export class AgathaVfxSystem {
     const rightHandOrb = mkOrb(0.84, 0.95);
     const sourceOrb = mkOrb(1.0, 0.88);
 
-    const wisps: THREE.Sprite[] = [];
-    for (let i = 0; i < 9; i++) {
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: i % 3 === 0 ? this.orbTex : this.smokeTex,
-          transparent: true,
-          depthWrite: false,
-          blending: i % 3 === 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
-          opacity: 0.85,
-        }),
-      );
-      sp.scale.setScalar(0.46);
-      this.group.add(sp);
-      wisps.push(sp);
-    }
-
     this.absorbTendrils.set(id, {
       id,
       targetId,
-      strandsOuter,
-      strandsInner,
+      strandBeams,
       chestOrb,
       leftHandOrb,
       rightHandOrb,
       sourceOrb,
-      wisps,
       elapsed: 0,
       duration,
+      wispAccum: 0,
     });
   }
 
   public stopAbsorbTendrils(id: string): void {
     const t = this.absorbTendrils.get(id);
     if (!t) return;
-    for (let i = 0; i < t.strandsOuter.length; i++) {
-      this.group.remove(t.strandsOuter[i], t.strandsInner[i]);
-      (t.strandsOuter[i].material as THREE.Material).dispose();
-      (t.strandsInner[i].material as THREE.Material).dispose();
+    for (let i = 0; i < t.strandBeams.length; i++) {
+      this.group.remove(t.strandBeams[i].mesh);
+      t.strandBeams[i].dispose();
     }
     this.group.remove(t.chestOrb, t.leftHandOrb, t.rightHandOrb, t.sourceOrb);
     (t.chestOrb.material as THREE.Material).dispose();
     (t.leftHandOrb.material as THREE.Material).dispose();
     (t.rightHandOrb.material as THREE.Material).dispose();
     (t.sourceOrb.material as THREE.Material).dispose();
-    for (const w of t.wisps) {
-      this.group.remove(w);
-      (w.material as THREE.Material).dispose();
-    }
     this.absorbTendrils.delete(id);
   }
 
@@ -842,18 +891,17 @@ export class AgathaVfxSystem {
     const fwdX = -sinY;
     const fwdZ = -cosY;
 
-    // 3 endpoints matching arched-back wide-arm pose: chest, outstretched left palm, outstretched right palm
     const chestPt = this._tmpStart.set(
       agathaPos.x + fwdX * 0.08,
       agathaPos.y + 1.18,
       agathaPos.z + fwdZ * 0.08,
     );
-    const leftHandPt = new THREE.Vector3(
+    const leftHandPt = this._tmpLeftHand.set(
       agathaPos.x - rightX * 0.82 + fwdX * 0.08,
       agathaPos.y + 1.24,
       agathaPos.z - rightZ * 0.82 + fwdZ * 0.08,
     );
-    const rightHandPt = new THREE.Vector3(
+    const rightHandPt = this._tmpRightHand.set(
       agathaPos.x + rightX * 0.82 + fwdX * 0.08,
       agathaPos.y + 1.24,
       agathaPos.z + rightZ * 0.82 + fwdZ * 0.08,
@@ -863,26 +911,17 @@ export class AgathaVfxSystem {
     const targets = [chestPt, leftHandPt, rightHandPt];
     for (let s = 0; s < 3; s++) {
       const dst = targets[s];
-      this._tmpDir.copy(dst).sub(sourcePt);
-      const len = Math.max(0.2, this._tmpDir.length());
-      this._tmpMid.copy(sourcePt).lerp(dst, 0.5);
-      this._tmpDir.divideScalar(len);
-      this._quat.setFromUnitVectors(this._upAxis, this._tmpDir);
-
-      const outerR = (s === 0 ? 0.11 : 0.085) * pulse * Math.max(0.25, ramp);
-      const innerR = (s === 0 ? 0.044 : 0.032) * pulse * Math.max(0.25, ramp);
-
-      const outer = t.strandsOuter[s];
-      const inner = t.strandsInner[s];
-      outer.position.copy(this._tmpMid);
-      outer.quaternion.copy(this._quat);
-      outer.scale.set(outerR, len, outerR);
-      (outer.material as THREE.MeshBasicMaterial).opacity = 0.56 * ramp;
-
-      inner.position.copy(this._tmpMid);
-      inner.quaternion.copy(this._quat);
-      inner.scale.set(innerR, len, innerR);
-      (inner.material as THREE.MeshBasicMaterial).opacity = 0.92 * ramp;
+      const beam = t.strandBeams[s];
+      beam.width0 = (s === 0 ? 0.3 : 0.22) * pulse * Math.max(0.25, ramp);
+      beam.width1 = (s === 0 ? 0.16 : 0.12) * pulse * Math.max(0.25, ramp);
+      beam.setOpacity(0.92 * ramp);
+      const sway = Math.sin(this.animTime * 8.5 + s * 2.1) * 0.28;
+      this._tmpCtrl0.lerpVectors(sourcePt, dst, 0.35);
+      this._tmpCtrl0.x += rightX * sway;
+      this._tmpCtrl0.z += rightZ * sway;
+      this._tmpCtrl1.lerpVectors(sourcePt, dst, 0.7);
+      this._tmpCtrl1.y += Math.cos(this.animTime * 7 + s) * 0.26;
+      beam.updatePoints(sourcePt, dst, dt, this._tmpCtrl0, this._tmpCtrl1, 0.06);
     }
 
     t.chestOrb.position.copy(chestPt);
@@ -894,20 +933,25 @@ export class AgathaVfxSystem {
     t.sourceOrb.position.copy(sourcePt);
     t.sourceOrb.scale.setScalar(0.95 * ramp * pulse);
 
-    // Wisps streaming FROM attacker -> INTO Agatha's chest & outstretched palms
-    for (let i = 0; i < t.wisps.length; i++) {
-      const dst = targets[i % 3];
-      const u = (this.animTime * 1.85 + i / t.wisps.length) % 1;
-      const swirlAngle = this.animTime * 8.5 + i * 1.4;
-      const swirlR = Math.sin(u * Math.PI) * 0.24;
-      this._tmpWispOff.set(
-        Math.cos(swirlAngle) * swirlR,
-        Math.sin(swirlAngle * 0.9) * swirlR,
-        Math.sin(swirlAngle) * swirlR,
-      );
-      t.wisps[i].position.lerpVectors(sourcePt, dst, u).add(this._tmpWispOff);
-      t.wisps[i].scale.setScalar((0.36 + Math.sin(u * Math.PI) * 0.26) * Math.max(0.3, ramp));
-      (t.wisps[i].material as THREE.SpriteMaterial).opacity = 0.85 * ramp;
+    t.wispAccum += dt;
+    if (t.wispAccum >= 0.03) {
+      t.wispAccum = 0;
+      const dst = targets[Math.floor(Math.random() * 3)];
+      const u = Math.random();
+      this._tmpWispOff.lerpVectors(sourcePt, dst, u);
+      this._tmpSpawnVel.copy(dst).sub(sourcePt).normalize().multiplyScalar(3.6);
+      this.particlePool.emit({
+        sprite: Math.random() > 0.35 ? 'chaos' : 'spark',
+        pos: this._tmpWispOff,
+        vel: this._tmpSpawnVel,
+        colorStart: '#F2C8FF',
+        colorEnd: '#6A0EC0',
+        glow: 2.1,
+        sizeStart: 0.3,
+        sizeEnd: 0.07,
+        life: 0.3,
+        velocityStretch: 0.1,
+      });
     }
   }
 
@@ -969,6 +1013,9 @@ export class AgathaVfxSystem {
   ): void {
     const safeDt = Math.min(dt, 0.05);
     this.animTime += safeDt;
+    this.particlePool.update(safeDt);
+    this.darkSmokePool.update(safeDt);
+    this.impactPool.update(safeDt);
 
     // 1. Flight purple mist & energy trails around Agatha's legs & lower body
     if (flightActive) {
@@ -1003,6 +1050,18 @@ export class AgathaVfxSystem {
           p.maxOpacity = 0.62;
           p.sprite.position.copy(playerPos).add(p.offset);
           p.sprite.visible = true;
+
+          this.particlePool.emit({
+            sprite: Math.random() > 0.4 ? 'chaos' : 'spark',
+            pos: p.sprite.position,
+            vel: p.vel,
+            colorStart: '#D878FF',
+            colorEnd: '#520CA8',
+            glow: 1.85,
+            sizeStart: 0.26,
+            sizeEnd: 0.06,
+            life: 0.42,
+          });
         }
       }
     } else {
@@ -1042,30 +1101,46 @@ export class AgathaVfxSystem {
         p.maxOpacity * Math.sin(Math.min(1, t * 1.2) * Math.PI * 0.5) * (1 - t);
     }
 
-    // 3. Purple Magic Bolts -> Large corrupted purple smoke & mist explosion on impact
+    // 3. Purple Magic Bolts -> RobloxTrail + dark purple wisps + corrupted explosion
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.prevPos.copy(b.pos);
       b.age += safeDt;
       b.pos.addScaledVector(b.vel, safeDt);
       b.group.position.copy(b.pos);
+      b.trail.update(safeDt, true, b.pos);
 
       b.trailAccum += safeDt;
       if (b.trailAccum >= 0.025) {
         b.trailAccum -= 0.025;
         this._tmpSpawnVel.set(
-          (Math.random() - 0.5) * 0.7,
-          0.2 + Math.random() * 0.5,
-          (Math.random() - 0.5) * 0.7,
+          (Math.random() - 0.5) * 0.8,
+          0.2 + Math.random() * 0.55,
+          (Math.random() - 0.5) * 0.8,
         );
-        this.spawnSmokeParticle(
-          b.pos,
-          this._tmpSpawnVel,
-          0.42,
-          0.95,
-          0.36,
-          0.68,
-        );
+        this.darkSmokePool.emit({
+          sprite: 'smoke',
+          pos: b.pos,
+          vel: this._tmpSpawnVel,
+          colorStart: '#4E0A86',
+          colorEnd: '#19022C',
+          glow: 1.0,
+          sizeStart: 0.44,
+          sizeEnd: 0.98,
+          opacityStart: 0.65,
+          life: 0.36,
+        });
+        this.particlePool.emit({
+          sprite: 'chaos',
+          pos: b.pos,
+          vel: this._tmpSpawnVel,
+          colorStart: '#EA9CFF',
+          colorEnd: '#6A14BA',
+          glow: 2.0,
+          sizeStart: 0.28,
+          sizeEnd: 0.06,
+          life: 0.26,
+        });
       }
 
       let hitTargetId: string | null = null;
@@ -1106,6 +1181,8 @@ export class AgathaVfxSystem {
         this.spawnSmokeExplosion(b.pos, AGATHA_BOLT_SPLASH_RADIUS, 0.55, 14);
         onBoltImpact(b.pos, hitTargetId);
         this.group.remove(b.group);
+        this.group.remove(b.trail.mesh);
+        b.trail.dispose();
         (b.core.material as THREE.Material).dispose();
         (b.halo.material as THREE.Material).dispose();
         (b.smokeAura.material as THREE.Material).dispose();
@@ -1158,8 +1235,11 @@ export class AgathaVfxSystem {
   public clearAll(): void {
     this.shieldGroup.visible = false;
     this.chargeGroup.visible = false;
+    this.particlePool.clear();
+    this.darkSmokePool.clear();
+    this.impactPool.clear();
 
-    for (const id of this.beams.keys()) {
+    for (const id of Array.from(this.beams.keys())) {
       this.stopDrainBeam(id);
     }
     for (const id of Array.from(this.absorbTendrils.keys())) {
@@ -1168,6 +1248,8 @@ export class AgathaVfxSystem {
 
     for (const b of this.bolts) {
       this.group.remove(b.group);
+      this.group.remove(b.trail.mesh);
+      b.trail.dispose();
       (b.core.material as THREE.Material).dispose();
       (b.halo.material as THREE.Material).dispose();
       (b.smokeAura.material as THREE.Material).dispose();
@@ -1196,6 +1278,9 @@ export class AgathaVfxSystem {
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.darkSmokePool.dispose();
+    this.impactPool.dispose();
     for (const p of this.flightMistPool) (p.sprite.material as THREE.Material).dispose();
     for (const p of this.smokePool) (p.sprite.material as THREE.Material).dispose();
     for (const sp of this.shieldSprites) (sp.material as THREE.Material).dispose();

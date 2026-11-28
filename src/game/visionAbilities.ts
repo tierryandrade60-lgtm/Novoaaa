@@ -1,25 +1,39 @@
 import * as THREE from 'three';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 let cachedGoldGlowTex: THREE.CanvasTexture | null = null;
 
 function createGoldGlowTexture(): THREE.CanvasTexture {
   if (cachedGoldGlowTex) return cachedGoldGlowTex;
-  const size = 128;
+  const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-  grad.addColorStop(0.0, 'rgba(255, 252, 224, 1)');
-  grad.addColorStop(0.32, 'rgba(255, 222, 72, 0.92)');
-  grad.addColorStop(0.7, 'rgba(245, 168, 22, 0.35)');
-  grad.addColorStop(1.0, 'rgba(180, 108, 0, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = false;
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - half, y - half) / (size * 0.48);
+      if (d > 1) continue;
+      if (d < 0.25) ctx.fillStyle = 'rgba(255, 252, 224, 1.0)';
+      else if (d < 0.52) ctx.fillStyle = 'rgba(255, 222, 72, 0.88)';
+      else if (d < 0.8) ctx.fillStyle = 'rgba(245, 168, 22, 0.36)';
+      else ctx.fillStyle = 'rgba(180, 108, 0, 0.14)';
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   cachedGoldGlowTex = tex;
   return tex;
@@ -27,46 +41,41 @@ function createGoldGlowTexture(): THREE.CanvasTexture {
 
 interface GoldBolt {
   group: THREE.Group;
+  trail: RobloxTrail;
   shell: THREE.Mesh;
   ring: THREE.Mesh;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
   maxAge: number;
+  sparkAccum: number;
 }
 
 interface SmallGoldBolt {
   group: THREE.Group;
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
   maxAge: number;
 }
 
-interface GoldBurst {
-  group: THREE.Group;
-  ring: THREE.Mesh;
-  outerRing: THREE.Mesh;
-  dome: THREE.Mesh;
-  flare: THREE.Sprite;
-  age: number;
-  duration: number;
-  targetScale: number;
-}
-
 export class VisionVfxSystem {
   public readonly group = new THREE.Group();
 
   private readonly glowTex: THREE.CanvasTexture;
+  private readonly particlePool = new RobloxParticlePool(240, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(10, 14);
 
-  // Mind Stone Continuous Laser
+  // Mind Stone Continuous Solar Laser (Dual HDR RobloxBeams)
   private laserActive = false;
   private readonly laserGroup = new THREE.Group();
-  private readonly laserCore: THREE.Mesh;
-  private readonly laserOuter: THREE.Mesh;
+  private readonly laserCoreBeam: RobloxBeam;
+  private readonly laserArcBeam: RobloxBeam;
   private readonly laserImpactFlare: THREE.Sprite;
   private readonly laserOriginFlare: THREE.Sprite;
   private laserDamageTimer = 0;
+  private laserSparkAccum = 0;
 
   // Mind Stone Explosive Bolt Charge-up
   private boltChargeActive = false;
@@ -76,81 +85,85 @@ export class VisionVfxSystem {
   private readonly chargeRingA: THREE.Mesh;
   private readonly chargeRingB: THREE.Mesh;
   private readonly chargeFlare: THREE.Sprite;
+  private chargeSparkAccum = 0;
 
   // Mind Stone Explosive Bolts & Subtle Small Bolts
   private readonly bolts: GoldBolt[] = [];
   private readonly smallBolts: SmallGoldBolt[] = [];
-  private readonly bursts: GoldBurst[] = [];
-  private readonly boltCoreGeo = new THREE.SphereGeometry(0.28, 14, 14);
-  private readonly boltShellGeo = new THREE.SphereGeometry(0.46, 14, 14);
+  private readonly boltCoreGeo = new THREE.SphereGeometry(0.28, 12, 12);
+  private readonly boltShellGeo = new THREE.SphereGeometry(0.46, 12, 12);
   private readonly boltRingGeo = new THREE.TorusGeometry(0.58, 0.032, 8, 24);
-  private readonly smallCoreGeo = new THREE.SphereGeometry(0.105, 10, 10);
-  private readonly smallHaloGeo = new THREE.SphereGeometry(0.18, 10, 10);
-  private readonly burstRingGeo = new THREE.RingGeometry(0.32, 0.62, 32);
-  private readonly burstOuterRingGeo = new THREE.RingGeometry(0.45, 0.72, 32);
-  private readonly burstDomeGeo = new THREE.SphereGeometry(0.85, 18, 14);
+  private readonly smallCoreGeo = new THREE.SphereGeometry(0.105, 8, 8);
+  private readonly smallHaloGeo = new THREE.SphereGeometry(0.18, 8, 8);
   private animTime = 0;
 
   private readonly _dir = new THREE.Vector3();
   private readonly _mid = new THREE.Vector3();
   private readonly _tmpFwd = new THREE.Vector3();
   private readonly _tmpDetPos = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpPos = new THREE.Vector3();
+  private readonly _tmpAccel = new THREE.Vector3(0, -8, 0);
+  private readonly _tmpEuler = new THREE.Euler();
 
   constructor() {
     this.glowTex = createGoldGlowTexture();
-    this.burstRingGeo.rotateX(-Math.PI * 0.5);
-    this.burstOuterRingGeo.rotateX(-Math.PI * 0.5);
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
 
-    // Laser beam unit cylinders aligned along +Z (origin at 0, length scaled along Z)
-    const coreGeo = new THREE.CylinderGeometry(0.042, 0.042, 1, 10);
-    coreGeo.rotateX(Math.PI * 0.5);
-    coreGeo.translate(0, 0, 0.5);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xfff8c8,
-      transparent: true,
-      opacity: 0.96,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    this.laserCoreBeam = new RobloxBeam({
+      texture: 'energy',
+      color0: '#FFFBE0',
+      color1: '#FFD426',
+      width0: 0.24,
+      width1: 0.34,
+      glow: 2.35,
+      opacity: 0.98,
+      segments: 14,
+      textureSpeed: 9.0,
+      textureRepeat: 3.0,
+      crossed: true,
     });
-    this.laserCore = new THREE.Mesh(coreGeo, coreMat);
-
-    const outerGeo = new THREE.CylinderGeometry(0.12, 0.12, 1, 12);
-    outerGeo.rotateX(Math.PI * 0.5);
-    outerGeo.translate(0, 0, 0.5);
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xffd238,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    this.laserArcBeam = new RobloxBeam({
+      texture: 'lightning',
+      color0: '#FFE87A',
+      color1: '#FFA81A',
+      width0: 0.44,
+      width1: 0.62,
+      glow: 1.9,
+      opacity: 0.72,
+      segments: 14,
+      textureSpeed: 12.0,
+      textureRepeat: 2.4,
+      crossed: true,
     });
-    this.laserOuter = new THREE.Mesh(outerGeo, outerMat);
 
     this.laserOriginFlare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.glowTex,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
-    this.laserOriginFlare.scale.setScalar(0.55);
+    this.laserOriginFlare.scale.setScalar(0.62);
 
     this.laserImpactFlare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.glowTex,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
-    this.laserImpactFlare.scale.setScalar(1.25);
+    this.laserImpactFlare.scale.setScalar(1.35);
 
     this.laserGroup.add(
-      this.laserCore,
-      this.laserOuter,
+      this.laserCoreBeam.mesh,
+      this.laserArcBeam.mesh,
       this.laserOriginFlare,
       this.laserImpactFlare,
     );
@@ -159,42 +172,46 @@ export class VisionVfxSystem {
 
     // Explosive Bolt Charge-up at Mind Stone
     this.chargeCore = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 14, 14),
+      new THREE.SphereGeometry(0.24, 12, 12),
       new THREE.MeshBasicMaterial({
-        color: 0xfff8c6,
+        color: new THREE.Color(0xfff8c6).multiplyScalar(1.6),
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     this.chargeRingA = new THREE.Mesh(
-      new THREE.TorusGeometry(0.38, 0.025, 8, 28),
+      new THREE.TorusGeometry(0.38, 0.025, 8, 24),
       new THREE.MeshBasicMaterial({
-        color: 0xffd842,
+        color: new THREE.Color(0xffd842).multiplyScalar(1.5),
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     this.chargeRingB = new THREE.Mesh(
-      new THREE.TorusGeometry(0.5, 0.02, 8, 28),
+      new THREE.TorusGeometry(0.5, 0.02, 8, 24),
       new THREE.MeshBasicMaterial({
-        color: 0xffe985,
+        color: new THREE.Color(0xffe985).multiplyScalar(1.4),
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     this.chargeFlare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.glowTex,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     this.chargeGroup.add(
@@ -211,7 +228,8 @@ export class VisionVfxSystem {
     this.laserActive = active;
     this.laserGroup.visible = active;
     if (active) {
-      this.laserDamageTimer = 0.22; // Trigger initial hit immediately
+      this.laserDamageTimer = 0.22;
+      this.laserSparkAccum = 0.04;
     }
   }
 
@@ -225,18 +243,22 @@ export class VisionVfxSystem {
     const g = new THREE.Group();
     const core = new THREE.Mesh(
       this.boltCoreGeo,
-      new THREE.MeshBasicMaterial({ color: 0xfff8ce }),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xfff8ce).multiplyScalar(1.8),
+        toneMapped: false,
+      }),
     );
     g.add(core);
 
     const shell = new THREE.Mesh(
       this.boltShellGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffce2e,
+        color: new THREE.Color(0xffce2e).multiplyScalar(1.4),
         transparent: true,
-        opacity: 0.58,
+        opacity: 0.62,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     g.add(shell);
@@ -244,11 +266,12 @@ export class VisionVfxSystem {
     const ring = new THREE.Mesh(
       this.boltRingGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffe97a,
+        color: new THREE.Color(0xffe97a).multiplyScalar(1.5),
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     g.add(ring);
@@ -260,6 +283,7 @@ export class VisionVfxSystem {
         opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     glow.scale.setScalar(2.15);
@@ -267,55 +291,94 @@ export class VisionVfxSystem {
 
     g.position.copy(origin);
     g.lookAt(targetPoint);
-    this.group.add(g);
+
+    const trail = new RobloxTrail({
+      maxPoints: 16,
+      width: 0.58,
+      colorStart: '#FFF9D6',
+      colorEnd: '#FFA81A',
+      glow: 2.1,
+      opacity: 0.92,
+      lifetime: 0.26,
+      texture: 'energy',
+    });
+    trail.reset(origin);
+    this.group.add(g, trail.mesh);
 
     const dir = this._dir.copy(targetPoint).sub(origin);
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
     dir.normalize();
 
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos: origin,
+      colorStart: '#FFFBE0',
+      colorEnd: '#FFD426',
+      glow: 2.2,
+      sizeStart: 0.95,
+      sizeEnd: 0.12,
+      life: 0.2,
+    });
+
     this.bolts.push({
       group: g,
+      trail,
       shell,
       ring,
       pos: origin.clone(),
       vel: dir.multiplyScalar(38),
       age: 0,
       maxAge: 1.45,
+      sparkAccum: 0,
     });
   }
 
-  /**
-   * Launches a small, subtle golden Mind Stone energy bolt (shots 1 & 2 before the large explosive 3rd shot).
-   */
   public spawnSmallMindBolt(origin: THREE.Vector3, targetPoint: THREE.Vector3): void {
     const g = new THREE.Group();
     const core = new THREE.Mesh(
       this.smallCoreGeo,
-      new THREE.MeshBasicMaterial({ color: 0xfff8d4 }),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xfff8d4).multiplyScalar(1.75),
+        toneMapped: false,
+      }),
     );
     const halo = new THREE.Mesh(
       this.smallHaloGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffd238,
+        color: new THREE.Color(0xffd238).multiplyScalar(1.4),
         transparent: true,
-        opacity: 0.56,
+        opacity: 0.6,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     const flare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.glowTex,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
-    flare.scale.setScalar(0.62);
+    flare.scale.setScalar(0.65);
     g.add(core, halo, flare);
     g.position.copy(origin);
-    this.group.add(g);
+
+    const trail = new RobloxTrail({
+      maxPoints: 12,
+      width: 0.24,
+      colorStart: '#FFF9D6',
+      colorEnd: '#FFB81C',
+      glow: 1.95,
+      opacity: 0.88,
+      lifetime: 0.18,
+      texture: 'energy',
+    });
+    trail.reset(origin);
+    this.group.add(g, trail.mesh);
 
     const dir = this._dir.copy(targetPoint).sub(origin);
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
@@ -323,6 +386,7 @@ export class VisionVfxSystem {
 
     this.smallBolts.push({
       group: g,
+      trail,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(42),
       age: 0,
@@ -331,68 +395,62 @@ export class VisionVfxSystem {
   }
 
   private spawnBurst(pos: THREE.Vector3, scale = 1): void {
-    const g = new THREE.Group();
-    g.position.copy(pos);
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffdc4d,
-      transparent: true,
-      opacity: 0.95,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(this.burstRingGeo, ringMat);
-    ring.position.y = 0.08;
-    g.add(ring);
-
-    const outerRingMat = new THREE.MeshBasicMaterial({
-      color: 0xfff3a6,
-      transparent: true,
-      opacity: 0.8,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerRing = new THREE.Mesh(this.burstOuterRingGeo, outerRingMat);
-    outerRing.position.y = 0.14;
-    g.add(outerRing);
-
-    const dome = new THREE.Mesh(
-      this.burstDomeGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xffd238,
-        transparent: true,
-        opacity: 0.68,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
+    const isHeavy = scale > 1.4;
+    this._tmpPos.set(pos.x, Math.max(0.12, pos.y), pos.z);
+    this.impactPool.spawnShockRing(
+      this._tmpPos,
+      '#FFD842',
+      0.35 * scale,
+      2.6 * scale,
+      1.2 * scale,
+      isHeavy ? 0.42 : 0.26,
+      2.1,
     );
-    g.add(dome);
-
-    const sp = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.glowTex,
-        transparent: true,
-        opacity: 0.98,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
+    this.impactPool.spawnShockRing(
+      this._tmpPos,
+      '#FFFCE0',
+      0.22 * scale,
+      1.6 * scale,
+      1.6 * scale,
+      0.24,
+      2.3,
     );
-    sp.scale.setScalar(2.6 * scale);
-    g.add(sp);
+    if (isHeavy) {
+      this._tmpEuler.set(0, Math.random() * Math.PI * 2, 0.16);
+      this.impactPool.spawnSlash(this._tmpPos, this._tmpEuler, '#FFE066', 0.9, 3.8, 0.28, 9, 2.0);
+    }
 
-    this.group.add(g);
-    this.bursts.push({
-      group: g,
-      ring,
-      outerRing,
-      dome,
-      flare: sp,
-      age: 0,
-      duration: 0.52,
-      targetScale: scale,
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos: this._tmpPos,
+      colorStart: '#FFFFFF',
+      colorEnd: '#FFD426',
+      glow: 2.4,
+      sizeStart: 1.55 * scale,
+      sizeEnd: 0.18 * scale,
+      life: isHeavy ? 0.28 : 0.18,
     });
+
+    const n = isHeavy ? 18 : 8;
+    for (let i = 0; i < n; i++) {
+      const ang = (i / n) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = (3.5 + Math.random() * 6.5) * Math.min(1.6, scale);
+      this._tmpVel.set(Math.cos(ang) * spd, 1.5 + Math.random() * 4.8, Math.sin(ang) * spd);
+      this.particlePool.emit({
+        sprite: i % 3 === 0 ? 'diamond' : 'spark',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        accel: this._tmpAccel,
+        colorStart: '#FFFBE0',
+        colorEnd: '#FFAE19',
+        glow: 2.1,
+        sizeStart: isHeavy ? 0.38 : 0.22,
+        sizeEnd: 0.04,
+        life: 0.28 + Math.random() * 0.2,
+        drag: 2.6,
+        velocityStretch: 0.09,
+      });
+    }
   }
 
   public update(
@@ -421,33 +479,87 @@ export class VisionVfxSystem {
       this.chargeRingB.scale.setScalar(1.55 - p * 0.5);
       this.chargeRingB.rotation.set(-this.animTime * 3.6, 0, this.animTime * 4.8);
       this.chargeFlare.scale.setScalar((0.75 + p * 1.35) * pulse);
+
+      this.chargeSparkAccum += safeDt;
+      if (this.chargeSparkAccum >= 0.05) {
+        this.chargeSparkAccum = 0;
+        const ang = Math.random() * Math.PI * 2;
+        this._tmpPos.set(
+          mindStoneWorldPos.x + Math.cos(ang) * 0.85,
+          mindStoneWorldPos.y + (Math.random() - 0.5) * 0.65,
+          mindStoneWorldPos.z + Math.sin(ang) * 0.85,
+        );
+        this._tmpVel.subVectors(mindStoneWorldPos, this._tmpPos).multiplyScalar(4.4);
+        this.particlePool.emit({
+          sprite: 'diamond',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          colorStart: '#FFFBE0',
+          colorEnd: '#FFD426',
+          glow: 2.1,
+          sizeStart: 0.24,
+          sizeEnd: 0.04,
+          life: 0.2,
+          drag: 1.5,
+        });
+      }
     }
 
-    // 1. Mind Stone Continuous Laser
+    // 1. Mind Stone Continuous Solar Laser
     if (this.laserActive) {
       this._dir.subVectors(laserEndPoint, mindStoneWorldPos);
       const len = Math.max(0.2, this._dir.length());
       const normDir = this._mid.copy(this._dir).divideScalar(len);
 
-      const pulse = 1 + Math.sin(this.animTime * 48) * 0.16;
+      const pulse = 1 + Math.sin(this.animTime * 48) * 0.14;
       this.laserOriginFlare.position.copy(mindStoneWorldPos);
-      this.laserOriginFlare.scale.setScalar(0.55 * pulse);
+      this.laserOriginFlare.scale.setScalar(0.68 * pulse);
 
       this.laserImpactFlare.position.copy(laserEndPoint);
-      this.laserImpactFlare.scale.setScalar(1.25 * pulse);
+      this.laserImpactFlare.scale.setScalar(1.5 * pulse);
 
-      this.laserCore.position.copy(mindStoneWorldPos);
-      this.laserCore.lookAt(laserEndPoint);
-      this.laserCore.scale.set(pulse, pulse, len);
+      this.laserCoreBeam.width0 = 0.24 * pulse;
+      this.laserCoreBeam.width1 = 0.34 * pulse;
+      this.laserCoreBeam.updatePoints(mindStoneWorldPos, laserEndPoint, safeDt);
 
-      this.laserOuter.position.copy(mindStoneWorldPos);
-      this.laserOuter.lookAt(laserEndPoint);
-      this.laserOuter.scale.set(pulse * 1.15, pulse * 1.15, len);
+      this.laserArcBeam.width0 = 0.44 * pulse;
+      this.laserArcBeam.width1 = 0.64 * pulse;
+      this.laserArcBeam.updatePoints(
+        mindStoneWorldPos,
+        laserEndPoint,
+        safeDt,
+        undefined,
+        undefined,
+        0.09,
+      );
+
+      this.laserSparkAccum += safeDt;
+      if (this.laserSparkAccum >= 0.035) {
+        this.laserSparkAccum = 0;
+        this.particlePool.emit({
+          sprite: Math.random() > 0.35 ? 'spark' : 'starburst',
+          pos: laserEndPoint,
+          vel: this._tmpVel.set(
+            (Math.random() - 0.5) * 6.5,
+            1.5 + Math.random() * 4.5,
+            (Math.random() - 0.5) * 6.5,
+          ),
+          colorStart: '#FFFFFF',
+          colorEnd: '#FFD426',
+          glow: 2.25,
+          sizeStart: 0.42,
+          sizeEnd: 0.06,
+          life: 0.22,
+          drag: 2.8,
+          velocityStretch: 0.08,
+        });
+      }
 
       // Periodic beam damage against NPCs intersected along laser segment
       this.laserDamageTimer += safeDt;
       if (this.laserDamageTimer >= 0.25) {
         this.laserDamageTimer -= 0.25;
+        this.impactPool.spawnShockRing(laserEndPoint, '#FFD842', 0.25, 1.85, 0.9, 0.22, 2.0);
         const seg = this._dir;
         for (const t of targets) {
           const targetCenterY = t.position.y + 1.05;
@@ -479,10 +591,32 @@ export class VisionVfxSystem {
       b.age += safeDt;
       b.pos.addScaledVector(b.vel, safeDt);
       b.group.position.copy(b.pos);
+      b.trail.update(safeDt, true, b.pos);
       const pulse = 1 + Math.sin(this.animTime * 28 + i) * 0.1;
       b.shell.scale.setScalar(pulse);
       b.ring.rotation.x += safeDt * 7.5;
       b.ring.rotation.y += safeDt * 5.2;
+
+      b.sparkAccum += safeDt;
+      if (b.sparkAccum >= 0.025) {
+        b.sparkAccum = 0;
+        this.particlePool.emit({
+          sprite: 'spark',
+          pos: b.pos,
+          vel: this._tmpVel.set(
+            (Math.random() - 0.5) * 2.5,
+            (Math.random() - 0.5) * 2.5,
+            (Math.random() - 0.5) * 2.5,
+          ),
+          colorStart: '#FFFBE0',
+          colorEnd: '#FFD426',
+          glow: 2.0,
+          sizeStart: 0.28,
+          sizeEnd: 0.04,
+          life: 0.18,
+          drag: 3.2,
+        });
+      }
 
       let hitId: string | null = null;
       for (const t of targets) {
@@ -509,7 +643,7 @@ export class VisionVfxSystem {
           callbacks.onBoltHitTarget?.(hitId, fwd, 40);
         }
         this.spawnBurst(detPos, 2.35);
-        this.disposeGroupMaterials(b.group);
+        this.disposeBolt(b);
         this.bolts.splice(i, 1);
       }
     }
@@ -520,6 +654,7 @@ export class VisionVfxSystem {
       sb.age += safeDt;
       sb.pos.addScaledVector(sb.vel, safeDt);
       sb.group.position.copy(sb.pos);
+      sb.trail.update(safeDt, true, sb.pos);
 
       let hitId: string | null = null;
       for (const t of targets) {
@@ -542,30 +677,25 @@ export class VisionVfxSystem {
           callbacks.onBoltHitTarget?.(hitId, fwd, 14);
         }
         this.spawnBurst(sb.pos, 0.72);
-        this.disposeGroupMaterials(sb.group);
+        this.disposeSmallBolt(sb);
         this.smallBolts.splice(i, 1);
       }
     }
 
-    // 3. Bursts
-    for (let i = this.bursts.length - 1; i >= 0; i--) {
-      const br = this.bursts[i];
-      br.age += safeDt;
-      const p = Math.min(1, br.age / br.duration);
-      const easeOut = 1 - Math.pow(1 - p, 2.2);
-      br.ring.scale.setScalar(1 + easeOut * 4.8 * br.targetScale);
-      (br.ring.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.95;
-      br.outerRing.scale.setScalar(1 + easeOut * 6.4 * br.targetScale);
-      (br.outerRing.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.72;
-      br.dome.scale.setScalar(0.5 + easeOut * 2.8 * br.targetScale);
-      (br.dome.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.65;
-      br.flare.scale.setScalar((2.4 + easeOut * 2.6) * br.targetScale);
-      (br.flare.material as THREE.SpriteMaterial).opacity = (1 - p) * 0.95;
-      if (p >= 1) {
-        this.disposeGroupMaterials(br.group);
-        this.bursts.splice(i, 1);
-      }
-    }
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+  }
+
+  private disposeBolt(b: GoldBolt): void {
+    this.disposeGroupMaterials(b.group);
+    this.group.remove(b.trail.mesh);
+    b.trail.dispose();
+  }
+
+  private disposeSmallBolt(sb: SmallGoldBolt): void {
+    this.disposeGroupMaterials(sb.group);
+    this.group.remove(sb.trail.mesh);
+    sb.trail.dispose();
   }
 
   private disposeGroupMaterials(grp: THREE.Group): void {
@@ -580,28 +710,25 @@ export class VisionVfxSystem {
   public clearAll(): void {
     this.setLaserActive(false);
     this.setBoltCharging(false, 0);
-    for (const b of this.bolts) this.disposeGroupMaterials(b.group);
+    for (const b of this.bolts) this.disposeBolt(b);
     this.bolts.length = 0;
-    for (const sb of this.smallBolts) this.disposeGroupMaterials(sb.group);
+    for (const sb of this.smallBolts) this.disposeSmallBolt(sb);
     this.smallBolts.length = 0;
-    for (const br of this.bursts) this.disposeGroupMaterials(br.group);
-    this.bursts.length = 0;
+    this.particlePool.clear();
+    this.impactPool.clear();
   }
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.boltCoreGeo.dispose();
     this.boltShellGeo.dispose();
     this.boltRingGeo.dispose();
     this.smallCoreGeo.dispose();
     this.smallHaloGeo.dispose();
-    this.burstRingGeo.dispose();
-    this.burstOuterRingGeo.dispose();
-    this.burstDomeGeo.dispose();
-    this.laserCore.geometry.dispose();
-    (this.laserCore.material as THREE.Material).dispose();
-    this.laserOuter.geometry.dispose();
-    (this.laserOuter.material as THREE.Material).dispose();
+    this.laserCoreBeam.dispose();
+    this.laserArcBeam.dispose();
     (this.laserOriginFlare.material as THREE.Material).dispose();
     (this.laserImpactFlare.material as THREE.Material).dispose();
     this.chargeCore.geometry.dispose();

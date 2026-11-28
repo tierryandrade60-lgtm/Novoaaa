@@ -1,36 +1,23 @@
 import * as THREE from 'three';
 import { hasLineOfSight } from './physics';
 import { CombatTargetProbe } from './scarletWitchAbilities';
-
-interface CloakParticle {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  active: boolean;
-  elapsed: number;
-  duration: number;
-  vel: THREE.Vector3;
-  baseScale: number;
-}
+import {
+  getPixelHexGridTexture,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 interface BarrierDisc {
   group: THREE.Group;
   discMat: THREE.MeshBasicMaterial;
   rimMat: THREE.MeshBasicMaterial;
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   dir: THREE.Vector3;
   speed: number;
   elapsed: number;
   maxLife: number;
-  active: boolean;
-}
-
-interface ImpactBurst {
-  mesh: THREE.Mesh;
-  ring: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  ringMat: THREE.MeshBasicMaterial;
-  elapsed: number;
-  duration: number;
   active: boolean;
 }
 
@@ -40,8 +27,10 @@ function createForcefieldSphereMaterial(
   centerAlpha: number,
   rimAlpha: number,
 ): THREE.ShaderMaterial {
+  const hexTex = getPixelHexGridTexture();
   return new THREE.ShaderMaterial({
     uniforms: {
+      tHex: { value: hexTex },
       uBaseColor: { value: new THREE.Color(baseColorHex) },
       uRimColor: { value: new THREE.Color(rimColorHex) },
       uCenterAlpha: { value: centerAlpha },
@@ -53,7 +42,9 @@ function createForcefieldSphereMaterial(
       varying vec3 vNormalView;
       varying vec3 vViewPos;
       varying vec3 vLocalPos;
+      varying vec2 vUv;
       void main() {
+        vUv = uv;
         vLocalPos = position;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         vViewPos = -mvPos.xyz;
@@ -62,6 +53,7 @@ function createForcefieldSphereMaterial(
       }
     `,
     fragmentShader: `
+      uniform sampler2D tHex;
       uniform vec3 uBaseColor;
       uniform vec3 uRimColor;
       uniform float uCenterAlpha;
@@ -71,25 +63,34 @@ function createForcefieldSphereMaterial(
       varying vec3 vNormalView;
       varying vec3 vViewPos;
       varying vec3 vLocalPos;
+      varying vec2 vUv;
       void main() {
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
         float ndotv = abs(dot(n, v));
-        float fresnel = pow(1.0 - ndotv, 2.15);
-        float ripple = 0.5 + 0.5 * sin(vLocalPos.y * 8.5 - uTime * 4.2 + sin(vLocalPos.x * 6.0) * 1.3);
-        vec3 col = mix(uBaseColor, uRimColor, clamp(fresnel * 1.15 + ripple * 0.14 + uFlash * 0.6, 0.0, 1.0));
-        float alpha = mix(uCenterAlpha, uRimAlpha, fresnel) + ripple * 0.045 + uFlash * 0.34;
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+        float fresnel = pow(1.0 - ndotv, 2.05);
+        float ripple = 0.5 + 0.5 * sin(vLocalPos.y * 8.5 - uTime * 4.5 + sin(vLocalPos.x * 6.0) * 1.3);
+        vec2 hexUv = vUv * vec2(4.0, 2.5) + vec2(uTime * 0.08, -uTime * 0.05);
+        float hexMask = texture2D(tHex, hexUv).a;
+        float hexEnergy = hexMask * (0.35 + 0.65 * fresnel + uFlash * 0.8);
+        vec3 baseCol = mix(uBaseColor, uRimColor, clamp(fresnel * 1.15 + ripple * 0.14 + uFlash * 0.65, 0.0, 1.0));
+        vec3 finalCol = baseCol * (1.0 + fresnel * 0.75 + uFlash * 0.9 + hexEnergy * 0.45);
+        float alpha = mix(uCenterAlpha, uRimAlpha, fresnel) + hexEnergy * 0.24 + ripple * 0.04 + uFlash * 0.34;
+        gl_FragColor = vec4(finalCol, clamp(alpha, 0.0, 0.94));
       }
     `,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    toneMapped: false,
   });
 }
 
 export class InvisibleWomanVfxSystem {
   public readonly group = new THREE.Group();
+
+  private readonly particlePool = new RobloxParticlePool(180, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(8, 12);
 
   // 1. Kneeling circular Forcefield flight platform
   private readonly platformGroup = new THREE.Group();
@@ -121,8 +122,6 @@ export class InvisibleWomanVfxSystem {
   private targetPosInitialized = false;
 
   // 4. Invisibility descending/ascending Forcefield particles
-  private readonly cloakParticles: CloakParticle[] = [];
-  private readonly particleGeo = new THREE.SphereGeometry(0.055, 6, 5);
   private cloakSpawnAccum = 0;
 
   // 5. Straight-line Forcefield Barrier discs & impact bursts
@@ -130,25 +129,34 @@ export class InvisibleWomanVfxSystem {
   private readonly barrierDiscGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.055, 28);
   private readonly barrierRimGeo = new THREE.TorusGeometry(0.68, 0.032, 8, 34);
   private readonly barrierCoreRingGeo = new THREE.RingGeometry(0.32, 0.42, 24);
-  private readonly impactBursts: ImpactBurst[] = [];
-  private readonly burstSphereGeo = new THREE.SphereGeometry(0.5, 12, 10);
-  private readonly burstRingGeo = new THREE.RingGeometry(0.45, 0.72, 24);
 
   // Reusable scratch vectors (zero per-frame heap allocations)
   private readonly _prevPos = new THREE.Vector3();
   private readonly _hitDir = new THREE.Vector3();
   private readonly _desiredTargetPos = new THREE.Vector3();
+  private readonly _tmpPos = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
   private time = 0;
 
   constructor() {
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
+
+    const hexTex = getPixelHexGridTexture();
+    const platHexTex = hexTex.clone();
+    platHexTex.repeat.set(2.2, 2.2);
+    platHexTex.needsUpdate = true;
+
     // --- Flight Platform ---
     const platDiscGeo = new THREE.CylinderGeometry(1.04, 1.04, 0.042, 34);
     this.platformDiscMat = new THREE.MeshBasicMaterial({
-      color: '#4EC6FF',
+      map: platHexTex,
+      color: new THREE.Color('#66D4FF').multiplyScalar(1.45),
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.36,
       depthWrite: false,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
     const platDisc = new THREE.Mesh(platDiscGeo, this.platformDiscMat);
     this.platformGroup.add(platDisc);
@@ -156,11 +164,12 @@ export class InvisibleWomanVfxSystem {
     const platOuterGeo = new THREE.TorusGeometry(1.04, 0.03, 10, 42);
     platOuterGeo.rotateX(Math.PI / 2);
     this.platformOuterRingMat = new THREE.MeshBasicMaterial({
-      color: '#C2EEFF',
+      color: new THREE.Color('#C2EEFF').multiplyScalar(1.85),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.platformOuterRing = new THREE.Mesh(platOuterGeo, this.platformOuterRingMat);
     this.platformGroup.add(this.platformOuterRing);
@@ -168,12 +177,13 @@ export class InvisibleWomanVfxSystem {
     const platInnerGeo = new THREE.RingGeometry(0.56, 0.64, 28);
     platInnerGeo.rotateX(-Math.PI / 2);
     this.platformInnerRingMat = new THREE.MeshBasicMaterial({
-      color: '#7CD8FF',
+      color: new THREE.Color('#7CD8FF').multiplyScalar(1.65),
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     this.platformInnerRing = new THREE.Mesh(platInnerGeo, this.platformInnerRingMat);
     this.platformInnerRing.position.y = 0.025;
@@ -183,29 +193,31 @@ export class InvisibleWomanVfxSystem {
 
     // --- Owner Forcefield Sphere ---
     const sphereGeo = new THREE.SphereGeometry(1.22, 28, 22);
-    this.ownerSphereMat = createForcefieldSphereMaterial('#2294FF', '#BCEBFF', 0.14, 0.68);
+    this.ownerSphereMat = createForcefieldSphereMaterial('#2294FF', '#BCEBFF', 0.14, 0.72);
     const ownerSphereMesh = new THREE.Mesh(sphereGeo, this.ownerSphereMat);
     ownerSphereMesh.renderOrder = 3;
     this.ownerSphereGroup.add(ownerSphereMesh);
 
-    const eqRingGeo = new THREE.TorusGeometry(1.23, 0.02, 8, 42);
+    const eqRingGeo = new THREE.TorusGeometry(1.23, 0.022, 8, 42);
     this.ownerRingAMat = new THREE.MeshBasicMaterial({
-      color: '#AEE8FF',
+      color: new THREE.Color('#AEE8FF').multiplyScalar(1.75),
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.58,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.ownerRingA = new THREE.Mesh(eqRingGeo, this.ownerRingAMat);
     this.ownerRingA.rotation.x = Math.PI * 0.42;
     this.ownerSphereGroup.add(this.ownerRingA);
 
     this.ownerRingBMat = new THREE.MeshBasicMaterial({
-      color: '#5CCBFF',
+      color: new THREE.Color('#5CCBFF').multiplyScalar(1.65),
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.5,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.ownerRingB = new THREE.Mesh(eqRingGeo, this.ownerRingBMat);
     this.ownerRingB.rotation.set(Math.PI * 0.25, Math.PI * 0.35, 0);
@@ -216,18 +228,19 @@ export class InvisibleWomanVfxSystem {
 
     // --- Target Forcefield Sphere ---
     const targetSphereGeo = new THREE.SphereGeometry(1.0, 26, 20);
-    this.targetSphereMat = createForcefieldSphereMaterial('#299AFF', '#C7F0FF', 0.16, 0.72);
+    this.targetSphereMat = createForcefieldSphereMaterial('#299AFF', '#C7F0FF', 0.16, 0.76);
     const targetSphereMesh = new THREE.Mesh(targetSphereGeo, this.targetSphereMat);
     targetSphereMesh.renderOrder = 3;
     this.targetSphereGroup.add(targetSphereMesh);
 
-    const targetRingGeo = new THREE.TorusGeometry(1.01, 0.022, 8, 38);
+    const targetRingGeo = new THREE.TorusGeometry(1.01, 0.024, 8, 38);
     this.targetRingMat = new THREE.MeshBasicMaterial({
-      color: '#BEEFFF',
+      color: new THREE.Color('#BEEFFF').multiplyScalar(1.8),
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.targetRing = new THREE.Mesh(targetRingGeo, this.targetRingMat);
     this.targetRing.rotation.x = Math.PI * 0.46;
@@ -235,47 +248,28 @@ export class InvisibleWomanVfxSystem {
     this.targetSphereGroup.visible = false;
     this.group.add(this.targetSphereGroup);
 
-    // --- Cloak Particle Pool ---
-    for (let i = 0; i < 42; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#9CE4FF' : '#40BFFF',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.particleGeo, mat);
-      mesh.visible = false;
-      this.group.add(mesh);
-      this.cloakParticles.push({
-        mesh,
-        mat,
-        active: false,
-        elapsed: 0,
-        duration: 0.45,
-        vel: new THREE.Vector3(),
-        baseScale: 1,
-      });
-    }
-
-    // --- Forcefield Barrier Disc Pool ---
+    // --- Forcefield Barrier Disc Pool + RobloxTrail ---
     this.barrierCoreRingGeo.rotateX(-Math.PI / 2);
     this.barrierRimGeo.rotateX(Math.PI / 2);
     for (let i = 0; i < 8; i++) {
       const discGroup = new THREE.Group();
       const discMat = new THREE.MeshBasicMaterial({
-        color: '#38B6FF',
+        map: hexTex,
+        color: new THREE.Color('#38B6FF').multiplyScalar(1.6),
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.52,
         depthWrite: false,
         side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
       });
       const rimMat = new THREE.MeshBasicMaterial({
-        color: '#D4F3FF',
+        color: new THREE.Color('#D4F3FF').multiplyScalar(2.0),
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const discMesh = new THREE.Mesh(this.barrierDiscGeo, discMat);
       const rimMesh = new THREE.Mesh(this.barrierRimGeo, rimMat);
@@ -284,10 +278,24 @@ export class InvisibleWomanVfxSystem {
       discGroup.add(discMesh, rimMesh, innerRing);
       discGroup.visible = false;
       this.group.add(discGroup);
+
+      const trail = new RobloxTrail({
+        maxPoints: 14,
+        width: 0.5,
+        colorStart: '#E0F7FF',
+        colorEnd: '#38B6FF',
+        glow: 1.9,
+        opacity: 0.85,
+        lifetime: 0.22,
+        texture: 'energy',
+      });
+      this.group.add(trail.mesh);
+
       this.barrierDiscs.push({
         group: discGroup,
         discMat,
         rimMat,
+        trail,
         pos: new THREE.Vector3(),
         dir: new THREE.Vector3(0, 0, -1),
         speed: 27,
@@ -296,44 +304,32 @@ export class InvisibleWomanVfxSystem {
         active: false,
       });
     }
-
-    // --- Impact Burst Pool ---
-    for (let i = 0; i < 8; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: '#7DD3FC',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: '#E0F7FF',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(this.burstSphereGeo, mat);
-      const ring = new THREE.Mesh(this.burstRingGeo, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      mesh.visible = false;
-      ring.visible = false;
-      this.group.add(mesh, ring);
-      this.impactBursts.push({
-        mesh,
-        ring,
-        mat,
-        ringMat,
-        elapsed: 0,
-        duration: 0.34,
-        active: false,
-      });
-    }
   }
 
   public triggerOwnerDeflectFlash(): void {
     this.ownerDeflectFlash = 1.0;
+    if (this.ownerSphereGroup.visible) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        this._tmpPos.set(
+          this.ownerSphereGroup.position.x + Math.cos(a) * 1.15,
+          this.ownerSphereGroup.position.y + (Math.random() - 0.5) * 0.8,
+          this.ownerSphereGroup.position.z + Math.sin(a) * 1.15,
+        );
+        this._tmpVel.set(Math.cos(a) * 2.4, 0.8, Math.sin(a) * 2.4);
+        this.particlePool.emit({
+          sprite: 'hex',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          life: 0.26,
+          sizeStart: 0.28,
+          sizeEnd: 0.05,
+          colorStart: '#FFFFFF',
+          colorEnd: '#4EC6FF',
+          glow: 2.0,
+        });
+      }
+    }
   }
 
   public spawnBarrierDisc(origin: THREE.Vector3, dir: THREE.Vector3): void {
@@ -356,8 +352,10 @@ export class InvisibleWomanVfxSystem {
     slot.group.visible = true;
     slot.group.position.copy(origin);
     slot.group.rotation.set(0, Math.atan2(-slot.dir.x, -slot.dir.z), 0);
-    slot.discMat.opacity = 0.44;
-    slot.rimMat.opacity = 0.95;
+    slot.discMat.opacity = 0.52;
+    slot.rimMat.opacity = 0.96;
+    slot.trail.reset(origin);
+    this.impactPool.spawnShockRing(origin, '#7CD8FF', 0.2, 1.35, 0.65, 0.2, 1.85, slot.dir);
   }
 
   public spawnCloakParticles(
@@ -366,53 +364,68 @@ export class InvisibleWomanVfxSystem {
     direction: 'down' | 'up',
     count = 3,
   ): void {
-    let spawned = 0;
-    for (let i = 0; i < this.cloakParticles.length && spawned < count; i++) {
-      const p = this.cloakParticles[i];
-      if (p.active) continue;
-      p.active = true;
-      p.elapsed = 0;
-      p.duration = 0.38 + Math.random() * 0.22;
+    for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const rad = 0.22 + Math.random() * 0.32;
-      p.mesh.position.set(
+      const rad = 0.22 + Math.random() * 0.34;
+      this._tmpPos.set(
         basePos.x + Math.cos(angle) * rad,
         basePos.y + cutLocalY + (Math.random() - 0.5) * 0.14,
         basePos.z + Math.sin(angle) * rad,
       );
-      p.vel.set(
-        Math.cos(angle) * 0.32,
-        direction === 'down' ? -(1.25 + Math.random() * 0.9) : 1.15 + Math.random() * 0.85,
-        Math.sin(angle) * 0.32,
+      this._tmpVel.set(
+        Math.cos(angle) * 0.38,
+        direction === 'down' ? -(1.35 + Math.random() * 0.9) : 1.25 + Math.random() * 0.85,
+        Math.sin(angle) * 0.38,
       );
-      p.baseScale = 0.65 + Math.random() * 0.65;
-      p.mesh.scale.setScalar(p.baseScale);
-      p.mesh.visible = true;
-      p.mat.opacity = 0.9;
-      spawned++;
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'hex' : 'diamond',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 1.5,
+        life: 0.38 + Math.random() * 0.2,
+        sizeStart: 0.2 + Math.random() * 0.12,
+        sizeEnd: 0.04,
+        colorStart: '#C8F2FF',
+        colorEnd: '#38B6FF',
+        glow: 1.95,
+      });
     }
   }
 
   public spawnImpactBurst(pos: THREE.Vector3): void {
-    let burst: ImpactBurst | null = null;
-    for (let i = 0; i < this.impactBursts.length; i++) {
-      if (!this.impactBursts[i].active) {
-        burst = this.impactBursts[i];
-        break;
-      }
+    this.impactPool.spawnShockRing(pos, '#7DD3FC', 0.32, 2.1, 0.85, 0.32, 1.95);
+    this.impactPool.spawnShockRing(pos, '#E0F7FF', 0.2, 1.4, 0.55, 0.24, 2.1);
+
+    this._tmpVel.set(0, 0, 0);
+    this.particlePool.emit({
+      sprite: 'hex',
+      pos,
+      vel: this._tmpVel,
+      life: 0.26,
+      sizeStart: 0.55,
+      sizeEnd: 1.15,
+      colorStart: '#FFFFFF',
+      colorEnd: '#38B6FF',
+      glow: 2.05,
+    });
+
+    for (let i = 0; i < 10; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.4 + Math.random() * 4.0;
+      this._tmpVel.set(Math.cos(a) * spd, (Math.random() - 0.2) * 3.2, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'shard' : 'spark',
+        pos,
+        vel: this._tmpVel,
+        drag: 2.6,
+        life: 0.28 + Math.random() * 0.12,
+        sizeStart: 0.24,
+        sizeEnd: 0.04,
+        colorStart: '#E0F7FF',
+        colorEnd: '#38B6FF',
+        glow: 1.95,
+      });
     }
-    if (!burst) burst = this.impactBursts[0];
-    burst.active = true;
-    burst.elapsed = 0;
-    burst.duration = 0.34;
-    burst.mesh.position.copy(pos);
-    burst.ring.position.set(pos.x, Math.max(0.06, pos.y), pos.z);
-    burst.mesh.scale.setScalar(0.35);
-    burst.ring.scale.setScalar(0.45);
-    burst.mesh.visible = true;
-    burst.ring.visible = true;
-    burst.mat.opacity = 0.78;
-    burst.ringMat.opacity = 0.88;
   }
 
   public update(
@@ -434,6 +447,9 @@ export class InvisibleWomanVfxSystem {
     const safeDt = Math.min(Math.max(dt, 0.0001), 0.05);
     this.time += safeDt;
 
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
     // 1. Kneeling Forcefield Flight Disc Platform
     const targetPlat = showPlatform ? 1 : 0;
     this.platformBlend = THREE.MathUtils.damp(this.platformBlend, targetPlat, 12, safeDt);
@@ -443,10 +459,11 @@ export class InvisibleWomanVfxSystem {
       const s = 0.45 + 0.55 * this.platformBlend;
       this.platformGroup.scale.set(s, 1, s);
       const pulse = 0.92 + Math.sin(this.time * 4.5) * 0.08;
-      this.platformDiscMat.opacity = 0.28 * this.platformBlend * pulse;
-      this.platformOuterRingMat.opacity = 0.88 * this.platformBlend;
-      this.platformInnerRingMat.opacity = 0.58 * this.platformBlend;
+      this.platformDiscMat.opacity = 0.36 * this.platformBlend * pulse;
+      this.platformOuterRingMat.opacity = 0.9 * this.platformBlend;
+      this.platformInnerRingMat.opacity = 0.65 * this.platformBlend;
       this.platformInnerRing.rotation.z += safeDt * 1.1;
+      this.platformGroup.children[0].rotation.y -= safeDt * 0.4;
     } else {
       this.platformGroup.visible = false;
     }
@@ -470,16 +487,16 @@ export class InvisibleWomanVfxSystem {
       this.ownerSphereMat.uniforms.uTime.value = this.time;
       this.ownerSphereMat.uniforms.uFlash.value = this.ownerDeflectFlash;
       this.ownerSphereMat.uniforms.uCenterAlpha.value = 0.14 * this.ownerSphereBlend;
-      this.ownerSphereMat.uniforms.uRimAlpha.value = 0.7 * this.ownerSphereBlend;
-      this.ownerRingAMat.opacity = (0.48 + this.ownerDeflectFlash * 0.35) * this.ownerSphereBlend;
-      this.ownerRingBMat.opacity = (0.42 + this.ownerDeflectFlash * 0.3) * this.ownerSphereBlend;
+      this.ownerSphereMat.uniforms.uRimAlpha.value = 0.72 * this.ownerSphereBlend;
+      this.ownerRingAMat.opacity = (0.52 + this.ownerDeflectFlash * 0.35) * this.ownerSphereBlend;
+      this.ownerRingBMat.opacity = (0.44 + this.ownerDeflectFlash * 0.3) * this.ownerSphereBlend;
       this.ownerRingA.rotation.y += safeDt * 1.4;
       this.ownerRingB.rotation.z -= safeDt * 1.1;
     } else {
       this.ownerSphereGroup.visible = false;
     }
 
-    // 3. Target Forcefield Sphere (Normal / Protection / Suffocation head-shrink)
+    // 3. Target Forcefield Sphere
     const targetShouldShow = targetShield.active && targetShield.hasTarget;
     this.targetSphereBlend = THREE.MathUtils.damp(
       this.targetSphereBlend,
@@ -532,11 +549,11 @@ export class InvisibleWomanVfxSystem {
       this.targetSphereMat.uniforms.uCenterAlpha.value =
         (isSuffocating ? 0.24 : 0.16) * this.targetSphereBlend;
       this.targetSphereMat.uniforms.uRimAlpha.value =
-        (isSuffocating ? 0.85 : 0.72) * this.targetSphereBlend;
+        (isSuffocating ? 0.85 : 0.74) * this.targetSphereBlend;
       this.targetSphereMat.uniforms.uFlash.value = isSuffocating
         ? 0.28 + Math.sin(this.time * 10) * 0.14
         : 0;
-      this.targetRingMat.opacity = (isSuffocating ? 0.78 : 0.56) * this.targetSphereBlend;
+      this.targetRingMat.opacity = (isSuffocating ? 0.8 : 0.6) * this.targetSphereBlend;
       this.targetRing.rotation.y += safeDt * (isSuffocating ? 3.2 : 1.5);
     } else {
       this.targetSphereGroup.visible = false;
@@ -546,38 +563,23 @@ export class InvisibleWomanVfxSystem {
       }
     }
 
-    // 4. Cloak Particles (descending during head->feet vanish, rising during feet->head reveal)
+    // 4. Cloak Particles
     if (cloakAnim.phase === 'vanishing' || cloakAnim.phase === 'revealing') {
       this.cloakSpawnAccum += safeDt;
-      if (this.cloakSpawnAccum >= 0.028) {
+      if (this.cloakSpawnAccum >= 0.026) {
         this.cloakSpawnAccum = 0;
         this.spawnCloakParticles(
           playerPos,
           cloakAnim.cutLocalY,
           cloakAnim.phase === 'vanishing' ? 'down' : 'up',
-          3,
+          4,
         );
       }
     } else {
       this.cloakSpawnAccum = 0;
     }
 
-    for (let i = 0; i < this.cloakParticles.length; i++) {
-      const p = this.cloakParticles[i];
-      if (!p.active) continue;
-      p.elapsed += safeDt;
-      const t = p.elapsed / p.duration;
-      if (t >= 1) {
-        p.active = false;
-        p.mesh.visible = false;
-        continue;
-      }
-      p.mesh.position.addScaledVector(p.vel, safeDt);
-      p.mat.opacity = (1 - t) * 0.88;
-      p.mesh.scale.setScalar(p.baseScale * (1 - t * 0.5));
-    }
-
-    // 5. Straight-line Forcefield Barrier Discs (actual collision only, zero homing)
+    // 5. Straight-line Forcefield Barrier Discs
     for (let i = 0; i < this.barrierDiscs.length; i++) {
       const b = this.barrierDiscs[i];
       if (!b.active) continue;
@@ -585,6 +587,7 @@ export class InvisibleWomanVfxSystem {
       if (b.elapsed >= b.maxLife) {
         b.active = false;
         b.group.visible = false;
+        b.trail.update(safeDt, false, b.pos);
         this.spawnImpactBurst(b.pos);
         continue;
       }
@@ -593,6 +596,7 @@ export class InvisibleWomanVfxSystem {
       b.pos.addScaledVector(b.dir, b.speed * safeDt);
       b.group.position.copy(b.pos);
       b.group.children[2].rotation.z += safeDt * 9;
+      b.trail.update(safeDt, true, b.pos);
 
       if (
         !hasLineOfSight(
@@ -606,6 +610,7 @@ export class InvisibleWomanVfxSystem {
       ) {
         b.active = false;
         b.group.visible = false;
+        b.trail.update(safeDt, false, b.pos);
         this.spawnImpactBurst(b.pos);
         continue;
       }
@@ -663,26 +668,8 @@ export class InvisibleWomanVfxSystem {
         this.spawnImpactBurst(b.pos);
         b.active = false;
         b.group.visible = false;
+        b.trail.update(safeDt, false, b.pos);
       }
-    }
-
-    // 6. Impact Bursts
-    for (let i = 0; i < this.impactBursts.length; i++) {
-      const ib = this.impactBursts[i];
-      if (!ib.active) continue;
-      ib.elapsed += safeDt;
-      const t = ib.elapsed / ib.duration;
-      if (t >= 1) {
-        ib.active = false;
-        ib.mesh.visible = false;
-        ib.ring.visible = false;
-        continue;
-      }
-      const ease = 1 - Math.pow(1 - t, 3);
-      ib.mesh.scale.setScalar(0.35 + ease * 1.45);
-      ib.ring.scale.setScalar(0.45 + ease * 1.9);
-      ib.mat.opacity = (1 - t) * 0.72;
-      ib.ringMat.opacity = (1 - t) * 0.85;
     }
   }
 
@@ -697,29 +684,23 @@ export class InvisibleWomanVfxSystem {
     this.targetCurrentRadius = 1.12;
     this.targetSphereGroup.visible = false;
     this.cloakSpawnAccum = 0;
+    this.particlePool.clear();
+    this.impactPool.clear();
 
-    for (let i = 0; i < this.cloakParticles.length; i++) {
-      this.cloakParticles[i].active = false;
-      this.cloakParticles[i].mesh.visible = false;
-    }
     for (let i = 0; i < this.barrierDiscs.length; i++) {
       this.barrierDiscs[i].active = false;
       this.barrierDiscs[i].group.visible = false;
-    }
-    for (let i = 0; i < this.impactBursts.length; i++) {
-      this.impactBursts[i].active = false;
-      this.impactBursts[i].mesh.visible = false;
-      this.impactBursts[i].ring.visible = false;
+      this.barrierDiscs[i].trail.reset();
     }
   }
 
   public dispose(): void {
-    this.particleGeo.dispose();
+    this.reset();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.barrierDiscGeo.dispose();
     this.barrierRimGeo.dispose();
     this.barrierCoreRingGeo.dispose();
-    this.burstSphereGeo.dispose();
-    this.burstRingGeo.dispose();
 
     this.platformDiscMat.dispose();
     this.platformOuterRingMat.dispose();
@@ -742,14 +723,10 @@ export class InvisibleWomanVfxSystem {
       const m = c as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
     }
-    for (const p of this.cloakParticles) p.mat.dispose();
     for (const b of this.barrierDiscs) {
       b.discMat.dispose();
       b.rimMat.dispose();
-    }
-    for (const ib of this.impactBursts) {
-      ib.mat.dispose();
-      ib.ringMat.dispose();
+      b.trail.dispose();
     }
   }
 }

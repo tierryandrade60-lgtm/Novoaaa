@@ -42,6 +42,10 @@ function readSessionId(): string | null {
   return null;
 }
 
+export function getSessionId(): string | null {
+  return readSessionId();
+}
+
 function storeSessionId(sessionId: string): void {
   if (!/^[a-zA-Z0-9-]{8,64}$/.test(sessionId)) return;
   inMemorySessionId = sessionId;

@@ -85,13 +85,13 @@ export const MapSelector = memo(function MapSelector({
       />
 
       {/* Top Header: Back Button + Title + Coin Balance */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-1">
-        <div className={`flex items-center ${isPc ? 'gap-4' : 'gap-2'}`}>
+      <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-0.5 sm:px-1">
+        <div className={`flex items-center ${isPc ? 'gap-4' : 'gap-1.5'}`}>
           <button
             type="button"
             onClick={onBack}
-            className={`inline-flex items-center gap-2 rounded-[8px] font-cartoon font-bold italic uppercase tracking-wide text-white transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer ${
-              isPc ? 'px-5 py-2.5' : 'px-3 py-1'
+            className={`inline-flex items-center gap-1.5 rounded-[8px] font-cartoon font-bold italic uppercase tracking-wide text-white transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer ${
+              isPc ? 'px-5 py-2.5' : 'px-2.5 py-1'
             }`}
             style={{
               backgroundColor: '#3E4182',
@@ -102,13 +102,13 @@ export const MapSelector = memo(function MapSelector({
               boxShadow: '2px 3px 0 rgba(8, 10, 18, 0.85)',
               fontSize: isPc
                 ? 'clamp(16px, 1.35vw, 19px)'
-                : 'clamp(10.5px, 1.5vw, 13px)',
+                : 'clamp(10px, 1.4vw, 12.5px)',
               textShadow: '0 1.5px 0 rgba(8, 10, 18, 0.9)',
             }}
           >
             <svg
-              width={isPc ? '21' : '14'}
-              height={isPc ? '21' : '14'}
+              width={isPc ? '21' : '13'}
+              height={isPc ? '21' : '13'}
               viewBox="0 0 24 24"
               fill="none"
               aria-hidden="true"
@@ -126,7 +126,7 @@ export const MapSelector = memo(function MapSelector({
 
           <div
             className={`inline-flex items-center gap-2 rounded-[8px] ${
-              isPc ? 'px-5 py-2.5' : 'px-3 py-1'
+              isPc ? 'px-5 py-2.5' : 'px-2.5 py-1'
             }`}
             style={{
               backgroundColor: '#2B2D5C',
@@ -142,7 +142,7 @@ export const MapSelector = memo(function MapSelector({
               style={{
                 fontSize: isPc
                   ? 'clamp(16.5px, 1.45vw, 20px)'
-                  : 'clamp(11px, 1.6vw, 14px)',
+                  : 'clamp(10.5px, 1.45vw, 13px)',
                 textShadow: '0 1.5px 0 rgba(8, 10, 18, 0.9)',
               }}
             >
@@ -154,7 +154,7 @@ export const MapSelector = memo(function MapSelector({
         <div
           aria-label={`Coins: ${coins}`}
           className={`inline-flex items-center rounded-full ${
-            isPc ? 'gap-2.5 px-5 py-2' : 'gap-1.5 px-3 py-0.5'
+            isPc ? 'gap-2.5 px-5 py-2' : 'gap-1.5 px-2.5 py-0.5'
           }`}
           style={{
             backgroundColor: '#252752',
@@ -163,8 +163,8 @@ export const MapSelector = memo(function MapSelector({
           }}
         >
           <svg
-            width={isPc ? '22' : '15'}
-            height={isPc ? '22' : '15'}
+            width={isPc ? '22' : '14'}
+            height={isPc ? '22' : '14'}
             viewBox="0 0 24 24"
             fill="none"
             aria-hidden="true"
@@ -191,7 +191,7 @@ export const MapSelector = memo(function MapSelector({
             style={{
               fontSize: isPc
                 ? 'clamp(16.5px, 1.4vw, 20px)'
-                : 'clamp(11.5px, 1.4vw, 13.5px)',
+                : 'clamp(11px, 1.35vw, 13px)',
               textShadow: '0 1px 0 rgba(8, 10, 18, 0.85)',
             }}
           >
@@ -201,12 +201,16 @@ export const MapSelector = memo(function MapSelector({
       </header>
 
       {/* Four Map Cards Side by Side */}
-      <div className="relative z-10 flex flex-1 min-h-0 items-center justify-center py-2">
+      <div
+        className={`relative z-10 flex flex-1 min-h-0 items-center justify-center overflow-y-auto ${
+          isPc ? 'py-2' : 'py-1'
+        }`}
+      >
         <div
           className={`grid w-full grid-cols-2 sm:grid-cols-4 items-center ${
-            isPc ? 'gap-5' : 'gap-2.5 sm:gap-3.5'
+            isPc ? 'gap-5' : 'gap-2 sm:gap-2.5'
           }`}
-          style={{ maxWidth: isPc ? 'clamp(960px, 90vw, 1340px)' : '760px' }}
+          style={{ maxWidth: isPc ? 'clamp(960px, 90vw, 1340px)' : '560px' }}
         >
           {MAP_REGISTRY.map((map) => {
             const isSelected = map.id === selectedMapId;
@@ -219,7 +223,7 @@ export const MapSelector = memo(function MapSelector({
                   onClick={() => handleCardSelect(map.id)}
                   aria-pressed={isSelected}
                   className={`group flex w-full flex-col overflow-hidden rounded-[9px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer active:scale-[0.97] ${
-                    isPc ? 'p-3.5' : 'p-1.5 sm:p-2'
+                    isPc ? 'p-3.5' : 'p-1.5'
                   }`}
                   style={{
                     backgroundColor: isSelected ? '#2F3369' : '#25274D',
@@ -236,7 +240,7 @@ export const MapSelector = memo(function MapSelector({
                       ? 'grayscale(0%) saturate(1.06)'
                       : 'grayscale(100%) brightness(0.82)',
                     transform: isSelected
-                      ? 'scale(1.03) translateY(-2px)'
+                      ? 'scale(1.02) translateY(-1px)'
                       : 'scale(0.97)',
                     transition:
                       'filter 340ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 260ms ease, box-shadow 260ms ease, background-color 260ms ease',
@@ -249,7 +253,7 @@ export const MapSelector = memo(function MapSelector({
                       aspectRatio: '16 / 9',
                       maxHeight: isPc
                         ? 'clamp(170px, 32vh, 270px)'
-                        : 'clamp(78px, 24vh, 130px)',
+                        : 'clamp(54px, 19vh, 98px)',
                       border: '2px solid #0B0D18',
                       backgroundColor: '#0B0E18',
                     }}
@@ -274,10 +278,10 @@ export const MapSelector = memo(function MapSelector({
                   </div>
 
                   {/* Map Name Only Below */}
-                  <div className={`flex items-center justify-center gap-2.5 pb-0.5 ${isPc ? 'mt-3.5' : 'mt-2'}`}>
+                  <div className={`flex items-center justify-center gap-1.5 pb-0.5 ${isPc ? 'mt-3.5 gap-2.5' : 'mt-1.5'}`}>
                     <span
                       className={`inline-block shrink-0 rounded-full border border-[#0B0D18] transition-transform duration-300 ${
-                        isPc ? 'h-4 w-4' : 'h-2.5 w-2.5'
+                        isPc ? 'h-4 w-4' : 'h-2 w-2'
                       }`}
                       style={{
                         backgroundColor: map.accentColor,
@@ -285,12 +289,12 @@ export const MapSelector = memo(function MapSelector({
                       }}
                     />
                     <span
-                      className="font-cartoon font-bold italic uppercase tracking-wide transition-colors duration-250"
+                      className="font-cartoon font-bold italic uppercase tracking-wide transition-colors duration-250 truncate"
                       style={{
                         color: isSelected ? '#FFD147' : '#FFFFFF',
                         fontSize: isPc
                           ? 'clamp(20px, 2vw, 27px)'
-                          : 'clamp(13px, 1.9vw, 16px)',
+                          : 'clamp(11px, 1.65vw, 13.5px)',
                         textShadow: '0 1.5px 0 #0B0D18',
                       }}
                     >

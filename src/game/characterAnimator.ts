@@ -32,6 +32,240 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function wrapAngle(a: number): number {
+  let x = (a + Math.PI) % (Math.PI * 2);
+  if (x < 0) x += Math.PI * 2;
+  return x - Math.PI;
+}
+
+function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  const diff = wrapAngle(target - current);
+  return current + diff * (1 - Math.exp(-lambda * dt));
+}
+
+export type CastKind =
+  | 'bolt-left'
+  | 'bolt-right'
+  | 'teleport'
+  | 'implosion'
+  | 'revive'
+  | 'mental-focus'
+  | 'diamond-cast'
+  | 'crown-transform'
+  | 'sword-summon-open'
+  | 'sword-throw-right'
+  | 'sword-throw-left'
+  | 'sword-slash-right'
+  | 'sword-slash-left'
+  | 'sword-slash-dual'
+  | 'sword-throw'
+  | 'green-charge-slam'
+  | 'hero-landing'
+  | 'npc-pistol-shoot'
+  | 'npc-punch-left'
+  | 'npc-punch-right'
+  | 'magneto-throw-right'
+  | 'magneto-throw-left'
+  | 'meteor-raise'
+  | 'qs-time-slam'
+  | 'qs-finisher-punch'
+  | 'strange-disc-cast'
+  | 'strange-shield-cast'
+  | 'strange-clones-cast'
+  | 'ancient-one-extract'
+  | 'vision-bolt'
+  | 'vision-bolt-small'
+  | 'agatha-bolt-right'
+  | 'agatha-bolt-left'
+  | 'strange-clones-precast'
+  | 'purgatory-grasp-cast'
+  | 'supreme-beam-bolt'
+  | 'zombie-stone-explosion'
+  | 'invisible-disc-throw'
+  | 'vampire-stomp-dive'
+  | 'cap-shield-throw'
+  | 'cap-shield-catch'
+  | 'cap-combo-1'
+  | 'cap-combo-2'
+  | 'cap-combo-3'
+  | 'mjolnir-combo-1'
+  | 'mjolnir-combo-2'
+  | 'mjolnir-combo-3'
+  | 'thor-mjolnir-throw'
+  | 'thor-mjolnir-catch'
+  | 'silver-sonic-blast'
+  | 'silver-cosmic-blast'
+  | 'storm-lightning-cast'
+  | 'storm-ice-create'
+  | 'storm-ice-launch'
+  | 'mystique-gun-shoot'
+  | 'mystique-morph'
+  | 'mystique-chain-leap'
+  | 'mystique-chain-kick'
+  | 'widow-grapple-cast'
+  | 'widow-taser-fire'
+  | 'widow-punch-1'
+  | 'widow-punch-2'
+  | 'widow-punch-3';
+
+interface JointPose {
+  pPosX: number;
+  pPosY: number;
+  pRotX: number;
+  pRotY: number;
+  pRotZ: number;
+  waistY: number;
+  chestX: number;
+  chestY: number;
+  chestZ: number;
+  headX: number;
+  headY: number;
+  headZ: number;
+  uLegLX: number;
+  uLegLY: number;
+  uLegLZ: number;
+  lLegLX: number;
+  lLegLZ: number;
+  footLX: number;
+  uLegRX: number;
+  uLegRY: number;
+  uLegRZ: number;
+  lLegRX: number;
+  lLegRZ: number;
+  footRX: number;
+  uArmLX: number;
+  uArmLY: number;
+  uArmLZ: number;
+  lArmLX: number;
+  leftHandRotX: number;
+  leftHandRotZ: number;
+  uArmRX: number;
+  uArmRY: number;
+  uArmRZ: number;
+  lArmRX: number;
+  rightHandRotX: number;
+  rightHandRotZ: number;
+}
+
+function createJointPose(): JointPose {
+  return {
+    pPosX: 0,
+    pPosY: 0.88,
+    pRotX: 0,
+    pRotY: 0,
+    pRotZ: 0,
+    waistY: 0,
+    chestX: 0,
+    chestY: 0,
+    chestZ: 0,
+    headX: 0,
+    headY: 0,
+    headZ: 0,
+    uLegLX: 0,
+    uLegLY: 0,
+    uLegLZ: 0,
+    lLegLX: 0,
+    lLegLZ: 0,
+    footLX: 0,
+    uLegRX: 0,
+    uLegRY: 0,
+    uLegRZ: 0,
+    lLegRX: 0,
+    lLegRZ: 0,
+    footRX: 0,
+    uArmLX: 0,
+    uArmLY: 0,
+    uArmLZ: 0,
+    lArmLX: 0,
+    leftHandRotX: 0,
+    leftHandRotZ: 0,
+    uArmRX: 0,
+    uArmRY: 0,
+    uArmRZ: 0,
+    lArmRX: 0,
+    rightHandRotX: 0,
+    rightHandRotZ: 0,
+  };
+}
+
+function copyJointPose(dst: JointPose, src: JointPose): void {
+  dst.pPosX = src.pPosX;
+  dst.pPosY = src.pPosY;
+  dst.pRotX = src.pRotX;
+  dst.pRotY = src.pRotY;
+  dst.pRotZ = src.pRotZ;
+  dst.waistY = src.waistY;
+  dst.chestX = src.chestX;
+  dst.chestY = src.chestY;
+  dst.chestZ = src.chestZ;
+  dst.headX = src.headX;
+  dst.headY = src.headY;
+  dst.headZ = src.headZ;
+  dst.uLegLX = src.uLegLX;
+  dst.uLegLY = src.uLegLY;
+  dst.uLegLZ = src.uLegLZ;
+  dst.lLegLX = src.lLegLX;
+  dst.lLegLZ = src.lLegLZ;
+  dst.footLX = src.footLX;
+  dst.uLegRX = src.uLegRX;
+  dst.uLegRY = src.uLegRY;
+  dst.uLegRZ = src.uLegRZ;
+  dst.lLegRX = src.lLegRX;
+  dst.lLegRZ = src.lLegRZ;
+  dst.footRX = src.footRX;
+  dst.uArmLX = src.uArmLX;
+  dst.uArmLY = src.uArmLY;
+  dst.uArmLZ = src.uArmLZ;
+  dst.lArmLX = src.lArmLX;
+  dst.leftHandRotX = src.leftHandRotX;
+  dst.leftHandRotZ = src.leftHandRotZ;
+  dst.uArmRX = src.uArmRX;
+  dst.uArmRY = src.uArmRY;
+  dst.uArmRZ = src.uArmRZ;
+  dst.lArmRX = src.lArmRX;
+  dst.rightHandRotX = src.rightHandRotX;
+  dst.rightHandRotZ = src.rightHandRotZ;
+}
+
+function lerpJointPose(dst: JointPose, a: JointPose, b: JointPose, t: number): void {
+  dst.pPosX = THREE.MathUtils.lerp(a.pPosX, b.pPosX, t);
+  dst.pPosY = THREE.MathUtils.lerp(a.pPosY, b.pPosY, t);
+  dst.pRotX = THREE.MathUtils.lerp(a.pRotX, b.pRotX, t);
+  dst.pRotY = THREE.MathUtils.lerp(a.pRotY, b.pRotY, t);
+  dst.pRotZ = THREE.MathUtils.lerp(a.pRotZ, b.pRotZ, t);
+  dst.waistY = THREE.MathUtils.lerp(a.waistY, b.waistY, t);
+  dst.chestX = THREE.MathUtils.lerp(a.chestX, b.chestX, t);
+  dst.chestY = THREE.MathUtils.lerp(a.chestY, b.chestY, t);
+  dst.chestZ = THREE.MathUtils.lerp(a.chestZ, b.chestZ, t);
+  dst.headX = THREE.MathUtils.lerp(a.headX, b.headX, t);
+  dst.headY = THREE.MathUtils.lerp(a.headY, b.headY, t);
+  dst.headZ = THREE.MathUtils.lerp(a.headZ, b.headZ, t);
+  dst.uLegLX = THREE.MathUtils.lerp(a.uLegLX, b.uLegLX, t);
+  dst.uLegLY = THREE.MathUtils.lerp(a.uLegLY, b.uLegLY, t);
+  dst.uLegLZ = THREE.MathUtils.lerp(a.uLegLZ, b.uLegLZ, t);
+  dst.lLegLX = THREE.MathUtils.lerp(a.lLegLX, b.lLegLX, t);
+  dst.lLegLZ = THREE.MathUtils.lerp(a.lLegLZ, b.lLegLZ, t);
+  dst.footLX = THREE.MathUtils.lerp(a.footLX, b.footLX, t);
+  dst.uLegRX = THREE.MathUtils.lerp(a.uLegRX, b.uLegRX, t);
+  dst.uLegRY = THREE.MathUtils.lerp(a.uLegRY, b.uLegRY, t);
+  dst.uLegRZ = THREE.MathUtils.lerp(a.uLegRZ, b.uLegRZ, t);
+  dst.lLegRX = THREE.MathUtils.lerp(a.lLegRX, b.lLegRX, t);
+  dst.lLegRZ = THREE.MathUtils.lerp(a.lLegRZ, b.lLegRZ, t);
+  dst.footRX = THREE.MathUtils.lerp(a.footRX, b.footRX, t);
+  dst.uArmLX = THREE.MathUtils.lerp(a.uArmLX, b.uArmLX, t);
+  dst.uArmLY = THREE.MathUtils.lerp(a.uArmLY, b.uArmLY, t);
+  dst.uArmLZ = THREE.MathUtils.lerp(a.uArmLZ, b.uArmLZ, t);
+  dst.lArmLX = THREE.MathUtils.lerp(a.lArmLX, b.lArmLX, t);
+  dst.leftHandRotX = THREE.MathUtils.lerp(a.leftHandRotX, b.leftHandRotX, t);
+  dst.leftHandRotZ = THREE.MathUtils.lerp(a.leftHandRotZ, b.leftHandRotZ, t);
+  dst.uArmRX = THREE.MathUtils.lerp(a.uArmRX, b.uArmRX, t);
+  dst.uArmRY = THREE.MathUtils.lerp(a.uArmRY, b.uArmRY, t);
+  dst.uArmRZ = THREE.MathUtils.lerp(a.uArmRZ, b.uArmRZ, t);
+  dst.lArmRX = THREE.MathUtils.lerp(a.lArmRX, b.lArmRX, t);
+  dst.rightHandRotX = THREE.MathUtils.lerp(a.rightHandRotX, b.rightHandRotX, t);
+  dst.rightHandRotZ = THREE.MathUtils.lerp(a.rightHandRotZ, b.rightHandRotZ, t);
+}
+
 export class CharacterAnimator {
   private rig: R16Rig;
   private archetype: CharacterArchetype;
@@ -53,74 +287,15 @@ export class CharacterAnimator {
   private landKneeFlex = 0;
   private landKneeVel = 0;
 
-  // Ability casting pose overlay
-  private castKind:
-    | 'bolt-left'
-    | 'bolt-right'
-    | 'teleport'
-    | 'implosion'
-    | 'revive'
-    | 'mental-focus'
-    | 'diamond-cast'
-    | 'crown-transform'
-    | 'sword-summon-open'
-    | 'sword-throw-right'
-    | 'sword-throw-left'
-    | 'sword-slash-right'
-    | 'sword-slash-left'
-    | 'sword-slash-dual'
-    | 'sword-throw'
-    | 'green-charge-slam'
-    | 'hero-landing'
-    | 'npc-pistol-shoot'
-    | 'npc-punch-left'
-    | 'npc-punch-right'
-    | 'magneto-throw-right'
-    | 'magneto-throw-left'
-    | 'meteor-raise'
-    | 'qs-time-slam'
-    | 'qs-finisher-punch'
-    | 'strange-disc-cast'
-    | 'strange-shield-cast'
-    | 'strange-clones-cast'
-    | 'ancient-one-extract'
-    | 'vision-bolt'
-    | 'vision-bolt-small'
-    | 'agatha-bolt-right'
-    | 'agatha-bolt-left'
-    | 'strange-clones-precast'
-    | 'purgatory-grasp-cast'
-    | 'supreme-beam-bolt'
-    | 'zombie-stone-explosion'
-    | 'invisible-disc-throw'
-    | 'vampire-stomp-dive'
-    | 'cap-shield-throw'
-    | 'cap-shield-catch'
-    | 'cap-combo-1'
-    | 'cap-combo-2'
-    | 'cap-combo-3'
-    | 'mjolnir-combo-1'
-    | 'mjolnir-combo-2'
-    | 'mjolnir-combo-3'
-    | 'thor-mjolnir-throw'
-    | 'thor-mjolnir-catch'
-    | 'silver-sonic-blast'
-    | 'silver-cosmic-blast'
-    | 'storm-lightning-cast'
-    | 'storm-ice-create'
-    | 'storm-ice-launch'
-    | 'mystique-gun-shoot'
-    | 'mystique-morph'
-    | 'mystique-chain-leap'
-    | 'mystique-chain-kick'
-    | 'widow-grapple-cast'
-    | 'widow-taser-fire'
-    | 'widow-punch-1'
-    | 'widow-punch-2'
-    | 'widow-punch-3'
-    | null = null;
+  // Ability casting pose overlay with smooth cast-to-cast crossfade
+  private castKind: CastKind | null = null;
   private castElapsed = 0;
   private castDuration = 0;
+  private outgoingCastKind: CastKind | null = null;
+  private outgoingCastElapsed = 0;
+  private outgoingCastDuration = 0;
+  private castBlendElapsed = 0;
+  private castBlendDuration = 0.12;
 
   // Sustained combat / ability poses
   private spinElapsed = 0;
@@ -225,6 +400,25 @@ export class CharacterAnimator {
   private externalEyesClosed = false;
   private lastAppliedEyesClosed = false;
 
+  // Final articulated joint smoothing & reusable scratch poses (zero per-frame GC)
+  private smoothPoseInitialized = false;
+  private smoothPose: JointPose = createJointPose();
+  private basePoseScratch: JointPose = createJointPose();
+  private outPoseScratch: JointPose = createJointPose();
+  private inPoseScratch: JointPose = createJointPose();
+  private smoothSpinX = 0;
+  private smoothSpinY = 0;
+  private capeSmoothed = false;
+  private smoothCapeX = -0.15;
+  private smoothCapeY = 0;
+  private smoothCapeZ = 0;
+  private smoothCapeLowerX = -0.07;
+  private smoothCapeLowerZ = 0;
+  private smoothHairX = -0.08;
+  private smoothHairZ = 0;
+  private smoothSashX = 0.08;
+  private smoothSashZ = -0.12;
+
   constructor(
     rig: R16Rig,
     archetype: CharacterArchetype = 'standard',
@@ -265,6 +459,11 @@ export class CharacterAnimator {
     this.castKind = null;
     this.castElapsed = 0;
     this.castDuration = 0;
+    this.outgoingCastKind = null;
+    this.outgoingCastElapsed = 0;
+    this.outgoingCastDuration = 0;
+    this.castBlendElapsed = 0;
+    this.castBlendDuration = 0.12;
     this.spinElapsed = 0;
     this.spinDuration = 0;
     this.painChannelBlend = 0;
@@ -360,77 +559,25 @@ export class CharacterAnimator {
     this.blinkClosingTimer = 0;
     this.externalEyesClosed = false;
     this.lastAppliedEyesClosed = false;
+    this.smoothPoseInitialized = false;
+    this.smoothSpinX = 0;
+    this.smoothSpinY = 0;
+    this.capeSmoothed = false;
     this.rig.setEyesClosed(false);
     this.rig.setSurferBoardProgress(0, 0, 0);
   }
 
-  public triggerCast(
-    kind:
-      | 'bolt-left'
-      | 'bolt-right'
-      | 'teleport'
-      | 'implosion'
-      | 'revive'
-      | 'mental-focus'
-      | 'diamond-cast'
-      | 'crown-transform'
-      | 'sword-summon-open'
-      | 'sword-throw-right'
-      | 'sword-throw-left'
-      | 'sword-slash-right'
-      | 'sword-slash-left'
-      | 'sword-slash-dual'
-      | 'sword-throw'
-      | 'green-charge-slam'
-      | 'hero-landing'
-      | 'npc-pistol-shoot'
-      | 'npc-punch-left'
-      | 'npc-punch-right'
-      | 'magneto-throw-right'
-      | 'magneto-throw-left'
-      | 'meteor-raise'
-      | 'qs-time-slam'
-      | 'qs-finisher-punch'
-      | 'strange-disc-cast'
-      | 'strange-shield-cast'
-      | 'strange-clones-cast'
-      | 'strange-clones-precast'
-      | 'purgatory-grasp-cast'
-      | 'ancient-one-extract'
-      | 'vision-bolt'
-      | 'vision-bolt-small'
-      | 'agatha-bolt-right'
-      | 'agatha-bolt-left'
-      | 'supreme-beam-bolt'
-      | 'zombie-stone-explosion'
-      | 'invisible-disc-throw'
-      | 'vampire-stomp-dive'
-      | 'cap-shield-throw'
-      | 'cap-shield-catch'
-      | 'cap-combo-1'
-      | 'cap-combo-2'
-      | 'cap-combo-3'
-      | 'mjolnir-combo-1'
-      | 'mjolnir-combo-2'
-      | 'mjolnir-combo-3'
-      | 'thor-mjolnir-throw'
-      | 'thor-mjolnir-catch'
-      | 'silver-sonic-blast'
-      | 'silver-cosmic-blast'
-      | 'storm-lightning-cast'
-      | 'storm-ice-create'
-      | 'storm-ice-launch'
-      | 'mystique-gun-shoot'
-      | 'mystique-morph'
-      | 'mystique-chain-leap'
-      | 'mystique-chain-kick'
-      | 'widow-grapple-cast'
-      | 'widow-taser-fire'
-      | 'widow-punch-1'
-      | 'widow-punch-2'
-      | 'widow-punch-3',
-    durationSec = 0.34,
-  ): void {
+  public triggerCast(kind: CastKind, durationSec = 0.34): void {
+    if (this.castKind && this.castElapsed < this.castDuration) {
+      this.outgoingCastKind = this.castKind;
+      this.outgoingCastElapsed = this.castElapsed;
+      this.outgoingCastDuration = this.castDuration;
+      this.castBlendElapsed = 0;
+      this.castBlendDuration = Math.min(0.14, Math.max(0.06, durationSec * 0.42));
+    } else {
+      this.outgoingCastKind = null;
+      this.castBlendElapsed = 0;
+    }
     this.castKind = kind;
     this.castElapsed = 0;
     this.castDuration = durationSec;
@@ -688,10 +835,22 @@ export class CharacterAnimator {
       this.rig.setEyesClosed(shouldCloseEyes);
     }
 
+    if (this.outgoingCastKind) {
+      this.outgoingCastElapsed += safeDt;
+      this.castBlendElapsed += safeDt;
+      if (
+        this.castBlendElapsed >= this.castBlendDuration ||
+        this.outgoingCastElapsed >= this.outgoingCastDuration
+      ) {
+        this.outgoingCastKind = null;
+      }
+    }
+
     if (this.castKind) {
       this.castElapsed += safeDt;
       if (this.castElapsed >= this.castDuration) {
         this.castKind = null;
+        this.outgoingCastKind = null;
       }
     }
 
@@ -1121,249 +1280,264 @@ export class CharacterAnimator {
     );
 
     const gFootXL =
-      (Math.sin(pL) * 0.26 * fwdSign * fwdAbsWeight +
+      (Math.sin(pL) * 0.28 * fwdSign * fwdAbsWeight +
+        Math.max(0, -Math.sin(pL * fwdSign)) * 0.1 * fwdAbsWeight +
         strafeLiftL * 0.14 +
         this.landKneeFlex * 0.45) *
       groundFactor;
     const gFootXR =
-      (Math.sin(pR) * 0.26 * fwdSign * fwdAbsWeight +
+      (Math.sin(pR) * 0.28 * fwdSign * fwdAbsWeight +
+        Math.max(0, -Math.sin(pR * fwdSign)) * 0.1 * fwdAbsWeight +
         strafeLiftR * 0.14 +
         this.landKneeFlex * 0.45) *
       groundFactor;
 
     const strideBounce =
       (Math.abs(Math.sin(this.stridePhase)) - 0.5) *
-      THREE.MathUtils.lerp(0.055, 0.105, runBlend) *
+      THREE.MathUtils.lerp(0.058, 0.112, runBlend) *
       moveActive;
-    const idleBreath = wBreath * 0.014 * idleWeight;
+    const idleBreath = wBreath * 0.015 * idleWeight;
     const idleShift = Math.sin(this.idleTime * 1.05) * 0.028 * idleWeight;
 
-    const gPelvisY = 0.88 + strideBounce + idleBreath - this.landKneeFlex * 0.18;
-    const gPelvisX = idleShift - Math.sin(this.stridePhase) * 0.03 * strafeWeight;
+    const gPelvisY = 0.88 + strideBounce + idleBreath - this.landKneeFlex * 0.19;
+    const gPelvisX = idleShift - Math.sin(this.stridePhase) * 0.032 * strafeWeight;
     let gPelvisYaw =
-      -Math.sin(this.stridePhase) * 0.14 * moveActive * fwdSign -
+      -Math.sin(this.stridePhase) * 0.15 * moveActive * fwdSign -
       this.smoothRight * 0.22;
     let gPelvisRoll =
-      Math.cos(this.stridePhase) * 0.045 * moveActive + this.smoothRight * 0.05;
+      Math.cos(this.stridePhase) * 0.052 * moveActive + this.smoothRight * 0.05;
 
     const speedExtraLean =
       (isSuperSpeed ? -0.28 : 0) * moveActive * fwdSign - 0.14 * sprintB * moveActive * fwdSign;
     const forwardLean =
-      -this.smoothFwd * THREE.MathUtils.lerp(0.08, isSuperSpeed ? 0.3 : 0.2, runBlend) +
+      -this.smoothFwd * THREE.MathUtils.lerp(0.085, isSuperSpeed ? 0.3 : 0.21, runBlend) +
       speedExtraLean -
       this.landKneeFlex * 0.22;
-    const sideLean = -this.smoothRight * (isSuperSpeed ? 0.16 : 0.11);
+    const sideLean = -this.smoothRight * (isSuperSpeed ? 0.16 : 0.115);
 
-    let gWaistYaw = -gPelvisYaw * 0.55;
+    let gWaistYaw = -gPelvisYaw * 0.56;
     let gChestYaw =
-      -gPelvisYaw * 0.45 +
-      Math.sin(this.stridePhase) * 0.08 * fwdAbsWeight * fwdSign;
-    let gChestX = forwardLean + wBreath * 0.016 * idleWeight;
-    let gChestZ = sideLean;
+      -gPelvisYaw * 0.44 +
+      Math.sin(this.stridePhase) * 0.085 * fwdAbsWeight * fwdSign;
+    let gChestX =
+      forwardLean +
+      wBreath * 0.018 * idleWeight -
+      Math.abs(Math.sin(this.stridePhase)) * 0.028 * runBlend * moveActive;
+    let gChestZ =
+      sideLean - Math.cos(this.stridePhase) * 0.028 * moveActive;
 
     let gHeadYaw = -this.smoothRight * 0.04;
-    let gHeadX = -forwardLean * 0.45 + wBreath * 0.02 * idleWeight;
+    let gHeadX = -forwardLean * 0.45 + wBreath * 0.022 * idleWeight;
     let gHeadZ = -sideLean * 0.5 + idleShift * 0.4;
 
     let gUpperArmXL =
       swingR * armAmp * (0.65 + 0.35 * Math.abs(fwdRatio)) +
-      Math.cos(pL) * 0.16 * strafeWeight;
+      Math.cos(pL) * 0.16 * strafeWeight +
+      wWaveA * 0.018 * idleWeight;
     let gUpperArmXR =
       swingL * armAmp * (0.65 + 0.35 * Math.abs(fwdRatio)) +
-      Math.cos(pR) * 0.16 * strafeWeight;
+      Math.cos(pR) * 0.16 * strafeWeight -
+      wWaveA * 0.018 * idleWeight;
 
     let gUpperArmZL = -(
-      0.08 +
+      0.085 +
       runBlend * 0.08 +
       sprintB * 0.04 +
       strafeWeight * 0.14 +
-      wBreath * 0.016 * idleWeight
+      wBreath * 0.018 * idleWeight
     );
     let gUpperArmZR =
-      0.08 +
+      0.085 +
       runBlend * 0.08 +
       sprintB * 0.04 +
       strafeWeight * 0.14 +
-      wBreath * 0.016 * idleWeight;
+      wBreath * 0.018 * idleWeight;
 
-    const baseElbow = THREE.MathUtils.lerp(0.18, 0.72, runBlend * moveActive) + 0.34 * sprintB * moveActive;
+    const baseElbow =
+      THREE.MathUtils.lerp(0.2, 0.74, runBlend * moveActive) +
+      0.34 * sprintB * moveActive +
+      wWaveB * 0.03 * idleWeight;
+    const armFollowL = Math.cos(pR) * 0.14 * moveActive * fwdSign;
+    const armFollowR = Math.cos(pL) * 0.14 * moveActive * fwdSign;
     let gLowerArmXL =
       baseElbow +
-      Math.max(0, swingR) * (0.42 + 0.14 * sprintB) * moveActive +
+      Math.max(0, swingR) * (0.44 + 0.14 * sprintB) * moveActive +
+      Math.max(0, armFollowL) +
       this.landKneeFlex * 0.35;
     let gLowerArmXR =
       baseElbow +
-      Math.max(0, swingL) * (0.42 + 0.14 * sprintB) * moveActive +
+      Math.max(0, swingL) * (0.44 + 0.14 * sprintB) * moveActive +
+      Math.max(0, armFollowR) +
       this.landKneeFlex * 0.35;
 
-    let leftHandRotX = 0;
+    let leftHandRotX = Math.sin(this.idleTime * 1.9) * 0.03 * idleWeight;
     let leftHandRotZ = 0;
-    let rightHandRotX = 0;
+    let rightHandRotX = Math.cos(this.idleTime * 1.9) * 0.03 * idleWeight;
     let rightHandRotZ = 0;
 
     const previewBoost = state.previewMode ? 1.15 : 0.9;
+    const swayS = Math.sin(this.idleTime * 1.15) * 0.018 * idleWeight;
     if (this.archetype === 'scarlet-witch' && this.skinId === 'wanda-zombie') {
-      // Wanda Zombie: hunched, erratic undead idle stance that smoothly crossfades into the shared running animation when moving
-      const twitchA = Math.sin(this.idleTime * 8.5) * 0.032 * previewBoost * idleWeight;
-      const twitchB = Math.cos(this.idleTime * 11.2) * 0.028 * previewBoost * idleWeight;
+      // Wanda Zombie: eerie forward-hunched undead stance with loose drooping clawed hands
+      const twitchA = Math.sin(this.idleTime * 8.5) * 0.028 * previewBoost * idleWeight;
+      const twitchB = Math.cos(this.idleTime * 11.2) * 0.024 * previewBoost * idleWeight;
       gPelvisYaw += -0.1 * idleWeight;
-      gChestX += -0.26 * idleWeight + twitchA * 0.5;
-      gChestZ += (0.09 + twitchB) * idleWeight;
-      gHeadX += 0.18 * idleWeight;
-      gHeadZ += (-0.14 + Math.sin(this.idleTime * 4.1) * 0.055) * idleWeight;
+      gChestX += -0.24 * idleWeight + twitchA * 0.5;
+      gChestZ += (0.08 + twitchB) * idleWeight;
+      gHeadX += 0.2 * idleWeight;
+      gHeadZ += (-0.15 + Math.sin(this.idleTime * 3.8) * 0.05) * idleWeight;
 
-      gUpperLegXL += 0.16 * idleWeight;
-      gLowerLegXL += -0.28 * idleWeight;
-      gUpperLegXR += -0.1 * idleWeight;
-      gLowerLegXR += -0.18 * idleWeight;
+      gUpperLegXL += 0.14 * idleWeight;
+      gLowerLegXL += -0.24 * idleWeight;
+      gUpperLegXR += -0.08 * idleWeight;
+      gLowerLegXR += -0.16 * idleWeight;
 
-      // Clawed forward-reaching undead hands (idle only; blends smoothly into shared running arms)
-      gUpperArmXL += (0.72 + wWaveA * 0.08 + twitchA) * idleWeight;
-      gUpperArmXR += (0.86 + wWaveB * 0.08 - twitchB) * idleWeight;
-      gUpperArmZL += -0.22 * idleWeight;
-      gUpperArmZR += 0.24 * idleWeight;
-      gLowerArmXL += (0.64 + twitchB * 2) * idleWeight;
-      gLowerArmXR += (0.72 - twitchA * 2) * idleWeight;
+      // Loose forward-hanging undead arms (never stiffly held in front of chest)
+      gUpperArmXL += (0.34 + wWaveA * 0.07 + twitchA) * idleWeight;
+      gUpperArmXR += (0.42 + wWaveB * 0.07 - twitchB) * idleWeight;
+      gUpperArmZL += -0.14 * idleWeight;
+      gUpperArmZR += 0.16 * idleWeight;
+      gLowerArmXL += (0.28 + twitchB * 1.6) * idleWeight;
+      gLowerArmXR += (0.34 - twitchA * 1.6) * idleWeight;
 
-      leftHandRotX = (-0.28 + Math.sin(this.idleTime * 5.2) * 0.12) * idleWeight;
-      rightHandRotX = (-0.32 + Math.cos(this.idleTime * 5.6) * 0.12) * idleWeight;
+      leftHandRotX = (-0.36 + Math.sin(this.idleTime * 5.0) * 0.1) * idleWeight;
+      rightHandRotX = (-0.4 + Math.cos(this.idleTime * 5.4) * 0.1) * idleWeight;
     } else if (this.archetype === 'scarlet-witch') {
-      // Scarlet Witch: confident, enchanting sorceress stance with gentle chaos wrists
-      gPelvisYaw += -0.14 * idleWeight;
-      gPelvisRoll += 0.045 * idleWeight;
+      // Scarlet Witch: MCU / Marvel Rivals sorceress poise — relaxed arms at sides with subtle chaos-magic wrist curl
+      gPelvisYaw += -0.15 * idleWeight;
+      gPelvisRoll += (0.04 + swayS) * idleWeight;
       gWaistYaw += 0.08 * idleWeight;
       gChestYaw += 0.1 * idleWeight;
-      gChestX += 0.04 * idleWeight;
-      gChestZ += -0.03 * idleWeight;
-      gHeadYaw += -0.06 * idleWeight;
-      gHeadZ += 0.035 * idleWeight;
-
-      gUpperLegXL += 0.12 * idleWeight;
-      gLowerLegXL += -0.18 * idleWeight;
-      gUpperLegXR += -0.08 * idleWeight;
-      gLowerLegXR += -0.07 * idleWeight;
-      gUpperLegZL += -0.035 * idleWeight;
-      gUpperLegZR += 0.055 * idleWeight;
-
-      gUpperArmXL += (0.28 + wWaveA * 0.08 * previewBoost) * idleWeight;
-      gUpperArmXR += (0.48 + wWaveB * 0.09 * previewBoost) * idleWeight;
-      gUpperArmZL += (-0.18 - wBreath * 0.045) * idleWeight;
-      gUpperArmZR += (0.24 + wWaveA * 0.05) * idleWeight;
-      gLowerArmXL += (0.68 + wWaveB * 0.14) * idleWeight;
-      gLowerArmXR += (0.94 + wWaveA * 0.16) * idleWeight;
-
-      leftHandRotX = (0.18 + Math.sin(this.idleTime * 2.6) * 0.14) * idleWeight;
-      leftHandRotZ = (0.14 + Math.cos(this.idleTime * 2.1) * 0.12) * idleWeight;
-      rightHandRotX = (0.22 + Math.cos(this.idleTime * 2.5) * 0.15) * idleWeight;
-      rightHandRotZ = (-0.16 + Math.sin(this.idleTime * 2.2) * 0.12) * idleWeight;
-    } else if (this.archetype === 'agatha-harkness') {
-      // Agatha Harkness: theatrical ancient witch poise with expressive floating spell hands & subtle head tilt
-      gPelvisYaw += -0.12 * idleWeight;
-      gPelvisRoll += 0.04 * idleWeight;
-      gWaistYaw += 0.08 * idleWeight;
-      gChestYaw += 0.09 * idleWeight;
-      gChestX += -0.03 * idleWeight;
-      gHeadYaw += -0.05 * idleWeight;
-      gHeadZ += 0.045 * idleWeight;
-
-      gUpperLegZL += -0.035 * idleWeight;
-      gUpperLegZR += 0.045 * idleWeight;
-
-      gUpperArmXL += (0.36 + wWaveA * 0.07 * previewBoost) * idleWeight;
-      gUpperArmXR += (0.42 + wWaveB * 0.07 * previewBoost) * idleWeight;
-      gUpperArmZL += (-0.34 - wBreath * 0.04) * idleWeight;
-      gUpperArmZR += (0.36 + wBreath * 0.04) * idleWeight;
-      gLowerArmXL += (0.82 + wWaveB * 0.12) * idleWeight;
-      gLowerArmXR += (0.86 + wWaveA * 0.12) * idleWeight;
-
-      leftHandRotX = (-0.22 + Math.sin(this.idleTime * 2.1) * 0.14) * idleWeight;
-      leftHandRotZ = (0.18 + Math.cos(this.idleTime * 1.9) * 0.1) * idleWeight;
-      rightHandRotX = (-0.22 + Math.cos(this.idleTime * 2.1) * 0.14) * idleWeight;
-      rightHandRotZ = (-0.18 + Math.sin(this.idleTime * 1.9) * 0.1) * idleWeight;
-    } else if (this.archetype === 'phoenix-force') {
-      // Phoenix Force: majestic upright stance with controlled solar hands & lifted chest
-      gPelvisYaw += 0.06 * idleWeight;
-      gChestX += -0.075 * idleWeight;
-      gHeadX += 0.045 * idleWeight;
-      gUpperLegZL += -0.055 * idleWeight;
-      gUpperLegZR += 0.055 * idleWeight;
-      gUpperLegXL += 0.05 * idleWeight;
-      gUpperLegXR += -0.04 * idleWeight;
-
-      gUpperArmXL += (0.22 + wWaveA * 0.06 * previewBoost) * idleWeight;
-      gUpperArmXR += (0.24 + wWaveB * 0.06 * previewBoost) * idleWeight;
-      gUpperArmZL += (-0.28 - wBreath * 0.035) * idleWeight;
-      gUpperArmZR += (0.28 + wBreath * 0.035) * idleWeight;
-      gLowerArmXL += (0.48 + wWaveB * 0.09) * idleWeight;
-      gLowerArmXR += (0.48 + wWaveA * 0.09) * idleWeight;
-
-      leftHandRotX = (0.14 + Math.sin(this.idleTime * 2.2) * 0.1) * idleWeight;
-      rightHandRotX = (0.14 + Math.cos(this.idleTime * 2.2) * 0.1) * idleWeight;
-    } else if (this.archetype === 'emma-frost') {
-      // Emma Frost: refined White Queen pose with right hand raised gracefully near her temple/forehead
-      gPelvisYaw += -0.14 * idleWeight;
-      gPelvisRoll += 0.05 * idleWeight;
-      gWaistYaw += 0.1 * idleWeight;
-      gChestYaw += 0.08 * idleWeight;
-      gChestX += -0.03 * idleWeight;
+      gChestX += -0.02 * idleWeight;
+      gChestZ += -0.028 * idleWeight;
       gHeadYaw += -0.05 * idleWeight;
       gHeadZ += 0.03 * idleWeight;
 
       gUpperLegXL += 0.11 * idleWeight;
       gLowerLegXL += -0.16 * idleWeight;
+      gUpperLegXR += -0.07 * idleWeight;
+      gLowerLegXR += -0.06 * idleWeight;
+      gUpperLegZL += -0.035 * idleWeight;
+      gUpperLegZR += 0.055 * idleWeight;
+
+      gUpperArmXL += (0.02 + wWaveA * 0.045 * previewBoost) * idleWeight;
+      gUpperArmXR += (0.08 + wWaveB * 0.05 * previewBoost) * idleWeight;
+      gUpperArmZL += (-0.12 - wBreath * 0.03) * idleWeight;
+      gUpperArmZR += (0.14 + wWaveA * 0.03) * idleWeight;
+      gLowerArmXL += (0.14 + wWaveB * 0.06) * idleWeight;
+      gLowerArmXR += (0.22 + wWaveA * 0.07) * idleWeight;
+
+      leftHandRotX = (0.16 + Math.sin(this.idleTime * 2.5) * 0.1) * idleWeight;
+      leftHandRotZ = (0.1 + Math.cos(this.idleTime * 2.0) * 0.08) * idleWeight;
+      rightHandRotX = (0.2 + Math.cos(this.idleTime * 2.4) * 0.11) * idleWeight;
+      rightHandRotZ = (-0.12 + Math.sin(this.idleTime * 2.1) * 0.08) * idleWeight;
+    } else if (this.archetype === 'agatha-harkness') {
+      // Agatha Harkness: theatrical ancient witch poise — right hand lightly on hip, left arm relaxed & expressive
+      gPelvisYaw += -0.14 * idleWeight;
+      gPelvisRoll += (0.04 + swayS) * idleWeight;
+      gWaistYaw += 0.08 * idleWeight;
+      gChestYaw += 0.09 * idleWeight;
+      gChestX += -0.025 * idleWeight;
+      gHeadYaw += -0.05 * idleWeight;
+      gHeadZ += 0.04 * idleWeight;
+
+      gUpperLegXL += 0.08 * idleWeight;
+      gLowerLegXL += -0.12 * idleWeight;
+      gUpperLegZL += -0.035 * idleWeight;
+      gUpperLegZR += 0.045 * idleWeight;
+
+      gUpperArmXL += (0.05 + wWaveA * 0.04 * previewBoost) * idleWeight;
+      gUpperArmZL += (-0.12 - wBreath * 0.025) * idleWeight;
+      gLowerArmXL += (0.22 + wWaveB * 0.05) * idleWeight;
+
+      gUpperArmXR += (-0.12 + wBreath * 0.02) * idleWeight;
+      gUpperArmZR += (0.28 + wBreath * 0.02) * idleWeight;
+      gLowerArmXR += (0.64 + wWaveA * 0.04) * idleWeight;
+
+      leftHandRotX = (-0.14 + Math.sin(this.idleTime * 2.1) * 0.1) * idleWeight;
+      leftHandRotZ = (0.12 + Math.cos(this.idleTime * 1.9) * 0.07) * idleWeight;
+      rightHandRotX = -0.18 * idleWeight;
+      rightHandRotZ = -0.22 * idleWeight;
+    } else if (this.archetype === 'phoenix-force') {
+      // Phoenix Force: majestic upright cosmic queen stance with open, relaxed arms
+      gPelvisYaw += 0.06 * idleWeight;
+      gChestX += -0.05 * idleWeight;
+      gHeadX += 0.04 * idleWeight;
+      gUpperLegZL += -0.05 * idleWeight;
+      gUpperLegZR += 0.05 * idleWeight;
+      gUpperLegXL += 0.05 * idleWeight;
+      gUpperLegXR += -0.04 * idleWeight;
+
+      gUpperArmXL += (-0.04 + wWaveA * 0.04 * previewBoost) * idleWeight;
+      gUpperArmXR += (-0.04 + wWaveB * 0.04 * previewBoost) * idleWeight;
+      gUpperArmZL += (-0.14 - wBreath * 0.03) * idleWeight;
+      gUpperArmZR += (0.14 + wBreath * 0.03) * idleWeight;
+      gLowerArmXL += (0.12 + wWaveB * 0.04) * idleWeight;
+      gLowerArmXR += (0.12 + wWaveA * 0.04) * idleWeight;
+
+      leftHandRotX = (0.1 + Math.sin(this.idleTime * 2.2) * 0.07) * idleWeight;
+      rightHandRotX = (0.1 + Math.cos(this.idleTime * 2.2) * 0.07) * idleWeight;
+    } else if (this.archetype === 'emma-frost') {
+      // Emma Frost: aristocratic White Queen poise — right hand resting on hip, left arm relaxed by side, chin lifted
+      gPelvisYaw += -0.15 * idleWeight;
+      gPelvisRoll += (0.05 + swayS) * idleWeight;
+      gWaistYaw += 0.1 * idleWeight;
+      gChestYaw += 0.09 * idleWeight;
+      gChestX += -0.035 * idleWeight;
+      gHeadYaw += -0.06 * idleWeight;
+      gHeadX += 0.04 * idleWeight;
+      gHeadZ += 0.03 * idleWeight;
+
+      gUpperLegXL += 0.11 * idleWeight;
+      gLowerLegXL += -0.15 * idleWeight;
       gUpperLegXR += -0.08 * idleWeight;
       gLowerLegXR += -0.06 * idleWeight;
       gUpperLegZL += -0.025 * idleWeight;
       gUpperLegZR += 0.05 * idleWeight;
 
-      // Left arm poised elegantly at waist/hip
-      gUpperArmXL += 0.16 * idleWeight;
-      gUpperArmZL += (-0.32 - wBreath * 0.02) * idleWeight;
-      gLowerArmXL += 0.96 * idleWeight;
+      // Left arm poised gracefully down beside her
+      gUpperArmXL += (-0.03 + wWaveA * 0.025) * idleWeight;
+      gUpperArmZL += (-0.11 - wBreath * 0.02) * idleWeight;
+      gLowerArmXL += 0.14 * idleWeight;
 
-      // Right hand gracefully poised near her forehead/temple
-      const templeSway = Math.sin(this.idleTime * 1.9) * 0.035 * previewBoost;
-      gUpperArmXR += (1.44 + templeSway) * idleWeight;
-      gUpperArmZR += 0.36 * idleWeight;
-      gLowerArmXR += 1.54 * idleWeight;
-
-      rightHandRotX = 0.18 * idleWeight;
-      rightHandRotZ = -0.18 * idleWeight;
+      // Right hand planted cleanly on her hip
+      gUpperArmXR += (-0.15 + wBreath * 0.02) * idleWeight;
+      gUpperArmZR += (0.34 + wBreath * 0.015) * idleWeight;
+      gLowerArmXR += 0.76 * idleWeight;
+      rightHandRotX = -0.2 * idleWeight;
+      rightHandRotZ = -0.26 * idleWeight;
     } else if (this.archetype === 'hela') {
-      // Hela: intimidating combat idle with slightly crossed legs & sharp regal balance
+      // Hela: Thor: Ragnarok imperious goddess stance — crossed stance, shoulders back, arms low & sharp at sides
       gPelvisYaw += -0.2 * idleWeight;
-      gPelvisRoll += 0.03 * idleWeight;
+      gPelvisRoll += 0.035 * idleWeight;
       gWaistYaw += 0.12 * idleWeight;
       gChestYaw += 0.16 * idleWeight;
-      gChestX += 0.02 * idleWeight;
+      gChestX += -0.02 * idleWeight;
       gHeadYaw += -0.08 * idleWeight;
 
-      // Slightly crossed legs (left leg stepped gracefully across front, right anchored behind)
       gUpperLegXL += 0.15 * idleWeight;
       gUpperLegZL += 0.082 * idleWeight;
       gLowerLegXL += -0.18 * idleWeight;
-
       gUpperLegXR += -0.12 * idleWeight;
       gUpperLegZR += -0.048 * idleWeight;
       gLowerLegXR += -0.12 * idleWeight;
 
-      // Sharp combat ready arms (held outside torso; seamlessly taken over when holding swords)
-      gUpperArmXL += (0.24 + wWaveA * 0.05) * idleWeight;
-      gUpperArmZL += (-0.28 - wBreath * 0.03) * idleWeight;
-      gLowerArmXL += (0.52 + wWaveB * 0.06) * idleWeight;
+      gUpperArmXL += (-0.05 + wWaveA * 0.03) * idleWeight;
+      gUpperArmZL += (-0.16 - wBreath * 0.025) * idleWeight;
+      gLowerArmXL += (0.14 + wWaveB * 0.03) * idleWeight;
 
-      gUpperArmXR += (0.28 + wWaveB * 0.05) * idleWeight;
-      gUpperArmZR += (0.28 + wBreath * 0.03) * idleWeight;
-      gLowerArmXR += (0.56 + wWaveA * 0.06) * idleWeight;
+      gUpperArmXR += (-0.03 + wWaveB * 0.03) * idleWeight;
+      gUpperArmZR += (0.16 + wBreath * 0.025) * idleWeight;
+      gLowerArmXR += (0.16 + wWaveA * 0.03) * idleWeight;
     } else if (this.archetype === 'magneto') {
       if (this.skinId === 'polaris') {
-        // Polaris: confident magnetic poise with right hand resting on hip and left hand weaving purple magnetism
-        const hoverPulse = Math.sin(this.idleTime * 2.0) * 0.025 * previewBoost;
+        // Polaris: confident magnetic poise — right hand on hip, left arm lowered with subtle magnetic palm sway
+        const hoverPulse = Math.sin(this.idleTime * 2.0) * 0.02 * previewBoost;
         gPelvisYaw += -0.14 * idleWeight;
-        gPelvisRoll += 0.045 * idleWeight;
+        gPelvisRoll += (0.045 + swayS) * idleWeight;
         gWaistYaw += 0.08 * idleWeight;
         gChestYaw += 0.12 * idleWeight;
-        gChestX += (-0.04 + hoverPulse * 0.35) * idleWeight;
+        gChestX += (-0.035 + hoverPulse * 0.35) * idleWeight;
         gHeadYaw += -0.04 * idleWeight;
 
         gUpperLegXL += 0.08 * idleWeight;
@@ -1372,151 +1546,246 @@ export class CharacterAnimator {
         gUpperLegXR += -0.06 * idleWeight;
         gUpperLegZR += 0.075 * idleWeight;
 
-        // Right hand planted on waist/hip
-        gUpperArmXR += 0.14 * idleWeight;
-        gUpperArmZR += (0.56 + wBreath * 0.02) * idleWeight;
-        gLowerArmXR += 1.24 * idleWeight;
-        rightHandRotX = -0.22 * idleWeight;
-        rightHandRotZ = -0.35 * idleWeight;
+        // Right hand planted cleanly on hip
+        gUpperArmXR += -0.14 * idleWeight;
+        gUpperArmZR += (0.34 + wBreath * 0.02) * idleWeight;
+        gLowerArmXR += 0.78 * idleWeight;
+        rightHandRotX = -0.2 * idleWeight;
+        rightHandRotZ = -0.28 * idleWeight;
 
-        // Left hand poised forward channeling purple magnetic power
-        gUpperArmXL += (0.62 + wWaveA * 0.08 * previewBoost) * idleWeight;
-        gUpperArmZL += (-0.32 - wBreath * 0.04) * idleWeight;
-        gLowerArmXL += (0.66 + wWaveB * 0.09) * idleWeight;
-        leftHandRotX = (0.26 + Math.sin(this.idleTime * 2.3) * 0.08) * idleWeight;
+        // Left arm relaxed low beside waist channeling subtle magnetism
+        gUpperArmXL += (0.08 + wWaveA * 0.045 * previewBoost) * idleWeight;
+        gUpperArmZL += (-0.16 - wBreath * 0.03) * idleWeight;
+        gLowerArmXL += (0.24 + wWaveB * 0.05) * idleWeight;
+        leftHandRotX = (0.18 + Math.sin(this.idleTime * 2.3) * 0.07) * idleWeight;
       } else {
-        // Magneto: commanding magnetic sovereign idle with slow hovering poise, lifted cape, and magnetic palm control
-        const hoverPulse = Math.sin(this.idleTime * 1.9) * 0.032 * previewBoost;
+        // Magneto: commanding sovereign poise — broad upright stance, arms lowered beside hips with open palms
+        const hoverPulse = Math.sin(this.idleTime * 1.9) * 0.024 * previewBoost;
         gPelvisYaw += -0.09 * idleWeight;
-        gChestX += (-0.06 + hoverPulse * 0.4) * idleWeight;
-        gHeadX += 0.04 * idleWeight;
-        gUpperLegZL += -0.065 * idleWeight;
-        gUpperLegZR += 0.065 * idleWeight;
-        gUpperArmXL += (0.38 + wWaveA * 0.07 * previewBoost) * idleWeight;
-        gUpperArmXR += (0.38 + wWaveB * 0.07 * previewBoost) * idleWeight;
-        gUpperArmZL += (-0.34 - wBreath * 0.04) * idleWeight;
-        gUpperArmZR += (0.34 + wBreath * 0.04) * idleWeight;
-        gLowerArmXL += (0.68 + wWaveB * 0.09) * idleWeight;
-        gLowerArmXR += (0.68 + wWaveA * 0.09) * idleWeight;
-        leftHandRotX = (0.28 + Math.sin(this.idleTime * 2.3) * 0.08) * idleWeight;
-        rightHandRotX = (0.28 + Math.cos(this.idleTime * 2.3) * 0.08) * idleWeight;
+        gChestX += (-0.045 + hoverPulse * 0.35) * idleWeight;
+        gHeadX += 0.035 * idleWeight;
+        gUpperLegZL += -0.06 * idleWeight;
+        gUpperLegZR += 0.06 * idleWeight;
+        gUpperArmXL += (0.04 + wWaveA * 0.04 * previewBoost) * idleWeight;
+        gUpperArmXR += (0.04 + wWaveB * 0.04 * previewBoost) * idleWeight;
+        gUpperArmZL += (-0.16 - wBreath * 0.03) * idleWeight;
+        gUpperArmZR += (0.16 + wBreath * 0.03) * idleWeight;
+        gLowerArmXL += (0.2 + wWaveB * 0.05) * idleWeight;
+        gLowerArmXR += (0.2 + wWaveA * 0.05) * idleWeight;
+        leftHandRotX = (0.18 + Math.sin(this.idleTime * 2.3) * 0.06) * idleWeight;
+        rightHandRotX = (0.18 + Math.cos(this.idleTime * 2.3) * 0.06) * idleWeight;
       }
     } else if (this.archetype === 'quicksilver') {
-      // Quicksilver: coiled forward-leaning sprinter readiness & bouncy idle arms
-      const bounce = Math.abs(Math.sin(this.idleTime * 3.6)) * 0.028 * previewBoost;
-      gPelvisYaw += -0.24 * idleWeight;
-      gChestYaw += 0.2 * idleWeight;
-      gChestX += -0.15 * idleWeight;
-      gHeadX += 0.11 * idleWeight;
-      gUpperLegXL += (0.24 + bounce) * idleWeight;
-      gLowerLegXL += (-0.36 - bounce) * idleWeight;
-      gUpperLegXR += -0.19 * idleWeight;
-      gLowerLegXR += -0.17 * idleWeight;
-      gUpperArmXL += (0.56 + bounce) * idleWeight;
-      gUpperArmXR += (0.24 - bounce) * idleWeight;
-      gLowerArmXL += 1.08 * idleWeight;
-      gLowerArmXR += 1.18 * idleWeight;
+      // Quicksilver: loose cocky sprinter bounce — weight forward, arms relaxed low ready to bolt
+      const bounce = Math.abs(Math.sin(this.idleTime * 3.4)) * 0.024 * previewBoost;
+      gPelvisYaw += -0.22 * idleWeight;
+      gChestYaw += 0.18 * idleWeight;
+      gChestX += -0.1 * idleWeight;
+      gHeadX += 0.08 * idleWeight;
+      gUpperLegXL += (0.2 + bounce) * idleWeight;
+      gLowerLegXL += (-0.3 - bounce) * idleWeight;
+      gUpperLegXR += -0.16 * idleWeight;
+      gLowerLegXR += -0.14 * idleWeight;
+      gUpperArmXL += (0.12 + bounce) * idleWeight;
+      gUpperArmXR += (-0.06 - bounce) * idleWeight;
+      gUpperArmZL += -0.1 * idleWeight;
+      gUpperArmZR += 0.1 * idleWeight;
+      gLowerArmXL += 0.32 * idleWeight;
+      gLowerArmXR += 0.38 * idleWeight;
     } else if (this.archetype === 'doctor-strange') {
-      // Doctor Strange: poised mystic sorcerer stance with asymmetric conjuring mudra hands
-      gPelvisYaw += -0.12 * idleWeight;
-      gChestYaw += 0.1 * idleWeight;
+      // Doctor Strange: poised MCU Sorcerer Supreme — calm upright dignity, arms relaxed at waist level
+      gPelvisYaw += -0.11 * idleWeight;
+      gChestYaw += 0.09 * idleWeight;
+      gChestX += -0.02 * idleWeight;
       gUpperLegZL += -0.04 * idleWeight;
       gUpperLegZR += 0.05 * idleWeight;
-      gUpperArmXL += (0.52 + wWaveA * 0.07 * previewBoost) * idleWeight;
-      gUpperArmZL += -0.24 * idleWeight;
-      gLowerArmXL += (0.98 + wWaveB * 0.09) * idleWeight;
-      gUpperArmXR += (0.78 + wWaveB * 0.07 * previewBoost) * idleWeight;
-      gUpperArmZR += 0.3 * idleWeight;
-      gLowerArmXR += (1.16 + wWaveA * 0.09) * idleWeight;
-      leftHandRotX = (0.24 + Math.sin(this.idleTime * 2.4) * 0.1) * idleWeight;
-      rightHandRotX = (-0.2 + Math.cos(this.idleTime * 2.4) * 0.1) * idleWeight;
+      gUpperArmXL += (0.04 + wWaveA * 0.035 * previewBoost) * idleWeight;
+      gUpperArmZL += -0.12 * idleWeight;
+      gLowerArmXL += (0.2 + wWaveB * 0.05) * idleWeight;
+      gUpperArmXR += (0.12 + wWaveB * 0.035 * previewBoost) * idleWeight;
+      gUpperArmZR += 0.14 * idleWeight;
+      gLowerArmXR += (0.36 + wWaveA * 0.05) * idleWeight;
+      leftHandRotX = (0.12 + Math.sin(this.idleTime * 2.3) * 0.06) * idleWeight;
+      rightHandRotX = (-0.12 + Math.cos(this.idleTime * 2.3) * 0.06) * idleWeight;
     } else if (this.archetype === 'vision') {
-      // Vision: serene symmetrical synthezoid poise (arms lightly folded across chest & upright dignity)
-      const hoverFloat = Math.sin(this.idleTime * 1.7) * 0.02 * previewBoost;
+      // Vision: serene synthezoid dignity — upright poise, arms relaxed naturally at sides (no chest clipping)
+      const hoverFloat = Math.sin(this.idleTime * 1.7) * 0.018 * previewBoost;
       gChestX += (-0.03 + hoverFloat) * idleWeight;
       gHeadX += -hoverFloat * 0.5 * idleWeight;
       gUpperLegZL += -0.028 * idleWeight;
       gUpperLegZR += 0.028 * idleWeight;
-      gUpperArmXL += (0.4 + wBreath * 0.02) * idleWeight;
-      gUpperArmXR += (0.4 + wBreath * 0.02) * idleWeight;
-      gUpperArmZL += 0.16 * idleWeight;
-      gUpperArmZR += -0.16 * idleWeight;
-      gLowerArmXL += 1.12 * idleWeight;
-      gLowerArmXR += 1.12 * idleWeight;
+      gUpperArmXL += (-0.06 + wBreath * 0.018) * idleWeight;
+      gUpperArmXR += (-0.06 + wBreath * 0.018) * idleWeight;
+      gUpperArmZL += -0.1 * idleWeight;
+      gUpperArmZR += 0.1 * idleWeight;
+      gLowerArmXL += 0.14 * idleWeight;
+      gLowerArmXR += 0.14 * idleWeight;
     } else if (this.archetype === 'captain-america') {
-      // Captain America: grounded super-soldier ready stance displaying Vibranium shield on left forearm
-      gChestX += -0.04 * idleWeight;
+      // Captain America: grounded MCU super-soldier stance — Vibranium shield carried low on left forearm
+      gChestX += -0.035 * idleWeight;
       gChestYaw += 0.08 * idleWeight;
-      gUpperLegZL += -0.04 * idleWeight;
-      gUpperLegZR += 0.04 * idleWeight;
-      gUpperArmXL += (0.28 + wBreath * 0.025) * idleWeight;
-      gUpperArmZL += -0.18 * idleWeight;
-      gLowerArmXL += 0.62 * idleWeight;
-      gUpperArmXR += (-0.08 + wBreath * 0.02) * idleWeight;
-      gUpperArmZR += 0.16 * idleWeight;
-      gLowerArmXR += 0.36 * idleWeight;
-    } else if (this.archetype === 'thor') {
-      // Thor: broad thunder-god stance holding Mjolnir ready in right hand
-      gChestX += -0.03 * idleWeight;
-      gChestYaw += -0.06 * idleWeight;
       gUpperLegZL += -0.045 * idleWeight;
       gUpperLegZR += 0.045 * idleWeight;
       gUpperArmXL += (0.06 + wBreath * 0.02) * idleWeight;
-      gUpperArmZL += -0.16 * idleWeight;
+      gUpperArmZL += -0.12 * idleWeight;
       gLowerArmXL += 0.24 * idleWeight;
-      gUpperArmXR += (0.22 + wBreath * 0.025) * idleWeight;
-      gUpperArmZR += 0.2 * idleWeight;
-      gLowerArmXR += 0.38 * idleWeight;
+      gUpperArmXR += (-0.06 + wBreath * 0.02) * idleWeight;
+      gUpperArmZR += 0.1 * idleWeight;
+      gLowerArmXR += 0.16 * idleWeight;
+    } else if (this.archetype === 'thor') {
+      // Thor: broad thunder-god stance — Mjolnir held low & steady beside right thigh
+      gChestX += -0.03 * idleWeight;
+      gChestYaw += -0.06 * idleWeight;
+      gUpperLegZL += -0.05 * idleWeight;
+      gUpperLegZR += 0.05 * idleWeight;
+      gUpperArmXL += (-0.04 + wBreath * 0.02) * idleWeight;
+      gUpperArmZL += -0.1 * idleWeight;
+      gLowerArmXL += 0.14 * idleWeight;
+      gUpperArmXR += (0.04 + wBreath * 0.02) * idleWeight;
+      gUpperArmZR += 0.12 * idleWeight;
+      gLowerArmXR += 0.18 * idleWeight;
     } else if (this.archetype === 'silver-surfer') {
-      // Silver Surfer: poised cosmic sentinel stance with taut balanced arms & chest
-      gChestX += -0.05 * idleWeight;
+      // Silver Surfer: poised cosmic sentinel — taut athletic frame, arms lowered & balanced
+      gChestX += -0.04 * idleWeight;
       gPelvisYaw += -0.1 * idleWeight;
       gChestYaw += 0.1 * idleWeight;
       gUpperLegZL += -0.045 * idleWeight;
       gUpperLegZR += 0.045 * idleWeight;
-      gUpperArmXL += (0.14 + wBreath * 0.025) * idleWeight;
-      gUpperArmZL += -0.24 * idleWeight;
-      gLowerArmXL += 0.34 * idleWeight;
-      gUpperArmXR += (0.14 + wBreath * 0.025) * idleWeight;
-      gUpperArmZR += 0.24 * idleWeight;
-      gLowerArmXR += 0.34 * idleWeight;
+      gUpperArmXL += (-0.04 + wBreath * 0.02) * idleWeight;
+      gUpperArmZL += -0.12 * idleWeight;
+      gLowerArmXL += 0.14 * idleWeight;
+      gUpperArmXR += (-0.04 + wBreath * 0.02) * idleWeight;
+      gUpperArmZR += 0.12 * idleWeight;
+      gLowerArmXR += 0.14 * idleWeight;
     } else if (this.archetype === 'storm') {
-      // Storm: regal floating weather-goddess stance with poised wind-weaving hands
-      const gale = Math.sin(this.idleTime * 2.1) * 0.025 * previewBoost;
-      gChestX += (-0.06 + gale * 0.4) * idleWeight;
+      // Storm: regal X-Men '97 weather-goddess stance — poised upright with relaxed open arms & wind sway
+      const gale = Math.sin(this.idleTime * 2.0) * 0.02 * previewBoost;
+      gChestX += (-0.045 + gale * 0.35) * idleWeight;
       gPelvisYaw += -0.1 * idleWeight;
       gChestYaw += 0.1 * idleWeight;
       gUpperLegZL += -0.04 * idleWeight;
       gUpperLegZR += 0.04 * idleWeight;
-      gUpperArmXL += (0.34 + wWaveA * 0.07 * previewBoost) * idleWeight;
-      gUpperArmZL += (-0.34 - gale) * idleWeight;
-      gLowerArmXL += (0.72 + wWaveB * 0.09) * idleWeight;
-      gUpperArmXR += (0.42 + wWaveB * 0.07 * previewBoost) * idleWeight;
-      gUpperArmZR += (0.34 + gale) * idleWeight;
-      gLowerArmXR += (0.78 + wWaveA * 0.09) * idleWeight;
-      leftHandRotX = (0.18 + Math.sin(this.idleTime * 2.2) * 0.08) * idleWeight;
-      rightHandRotX = (0.18 + Math.cos(this.idleTime * 2.2) * 0.08) * idleWeight;
+      gUpperArmXL += (0.04 + wWaveA * 0.04 * previewBoost) * idleWeight;
+      gUpperArmZL += (-0.16 - gale) * idleWeight;
+      gLowerArmXL += (0.18 + wWaveB * 0.05) * idleWeight;
+      gUpperArmXR += (0.06 + wWaveB * 0.04 * previewBoost) * idleWeight;
+      gUpperArmZR += (0.16 + gale) * idleWeight;
+      gLowerArmXR += (0.2 + wWaveA * 0.05) * idleWeight;
+      leftHandRotX = (0.12 + Math.sin(this.idleTime * 2.2) * 0.06) * idleWeight;
+      rightHandRotX = (0.12 + Math.cos(this.idleTime * 2.2) * 0.06) * idleWeight;
     } else if (this.archetype === 'mystique') {
-      // Mystique: agile infiltrator stance holding pistol relaxed at her side
+      // Mystique: lethal infiltrator stance — relaxed pistol grip lowered along right thigh
       gPelvisYaw += -0.14 * idleWeight;
       gChestYaw += 0.14 * idleWeight;
-      gChestX += -0.04 * idleWeight;
+      gChestX += -0.03 * idleWeight;
       gUpperLegXL += 0.1 * idleWeight;
-      gLowerLegXL += -0.16 * idleWeight;
+      gLowerLegXL += -0.15 * idleWeight;
       gUpperLegZL += -0.04 * idleWeight;
       gUpperLegXR += -0.08 * idleWeight;
       gUpperLegZR += 0.045 * idleWeight;
 
-      // Left arm balanced low
-      gUpperArmXL += (0.16 + wBreath * 0.025) * idleWeight;
-      gUpperArmZL += (-0.24 - wBreath * 0.02) * idleWeight;
-      gLowerArmXL += 0.56 * idleWeight;
+      gUpperArmXL += (-0.04 + wBreath * 0.02) * idleWeight;
+      gUpperArmZL += (-0.11 - wBreath * 0.015) * idleWeight;
+      gLowerArmXL += 0.18 * idleWeight;
 
-      // Right arm holds pistol naturally lowered & angled slightly forward
-      gUpperArmXR += (0.22 + wBreath * 0.02) * idleWeight;
-      gUpperArmZR += 0.18 * idleWeight;
-      gLowerArmXR += 0.96 * idleWeight;
-      rightHandRotX = -0.24 * idleWeight;
+      gUpperArmXR += (0.04 + wBreath * 0.018) * idleWeight;
+      gUpperArmZR += 0.1 * idleWeight;
+      gLowerArmXR += 0.22 * idleWeight;
+      rightHandRotX = -0.14 * idleWeight;
+    } else if (this.archetype === 'invisible-woman') {
+      // Invisible Woman: poised Fantastic Four stance — graceful hip balance, arms relaxed at sides
+      gPelvisYaw += -0.12 * idleWeight;
+      gPelvisRoll += (0.04 + swayS) * idleWeight;
+      gWaistYaw += 0.07 * idleWeight;
+      gChestYaw += 0.07 * idleWeight;
+      gChestX += -0.025 * idleWeight;
+      gUpperLegXL += 0.09 * idleWeight;
+      gLowerLegXL += -0.13 * idleWeight;
+      gUpperLegZL += -0.03 * idleWeight;
+      gUpperLegXR += -0.06 * idleWeight;
+      gUpperLegZR += 0.05 * idleWeight;
+
+      gUpperArmXL += (0.06 + wWaveA * 0.03) * idleWeight;
+      gUpperArmZL += (-0.12 - wBreath * 0.02) * idleWeight;
+      gLowerArmXL += (0.22 + wWaveB * 0.04) * idleWeight;
+
+      gUpperArmXR += (-0.04 + wWaveB * 0.03) * idleWeight;
+      gUpperArmZR += (0.12 + wBreath * 0.02) * idleWeight;
+      gLowerArmXR += 0.16 * idleWeight;
+    } else if (this.archetype === 'vampire') {
+      // Rogue (Vampire): X-Men '97 Southern brawler poise — casual hip rest, confident tilt
+      gPelvisYaw += -0.15 * idleWeight;
+      gPelvisRoll += (0.045 + swayS) * idleWeight;
+      gWaistYaw += 0.08 * idleWeight;
+      gChestYaw += 0.1 * idleWeight;
+      gChestX += -0.03 * idleWeight;
+      gHeadYaw += -0.05 * idleWeight;
+      gUpperLegXL += 0.1 * idleWeight;
+      gLowerLegXL += -0.14 * idleWeight;
+      gUpperLegXR += -0.07 * idleWeight;
+      gUpperLegZL += -0.03 * idleWeight;
+      gUpperLegZR += 0.05 * idleWeight;
+
+      gUpperArmXL += (0.04 + wWaveA * 0.025) * idleWeight;
+      gUpperArmZL += -0.11 * idleWeight;
+      gLowerArmXL += 0.18 * idleWeight;
+
+      gUpperArmXR += -0.12 * idleWeight;
+      gUpperArmZR += 0.28 * idleWeight;
+      gLowerArmXR += 0.68 * idleWeight;
+      rightHandRotX = -0.16 * idleWeight;
+      rightHandRotZ = -0.22 * idleWeight;
+    } else if (this.archetype === 'black-widow') {
+      // Black Widow: sleek spy-assassin stance — loose athletic angle, arms relaxed low ready to strike
+      gPelvisYaw += -0.16 * idleWeight;
+      gChestYaw += 0.14 * idleWeight;
+      gChestX += -0.035 * idleWeight;
+      gHeadYaw += -0.06 * idleWeight;
+      gUpperLegXL += 0.12 * idleWeight;
+      gLowerLegXL += -0.18 * idleWeight;
+      gUpperLegXR += -0.08 * idleWeight;
+      gLowerLegXR += -0.08 * idleWeight;
+      gUpperLegZL += -0.035 * idleWeight;
+      gUpperLegZR += 0.045 * idleWeight;
+
+      gUpperArmXL += (0.06 + wBreath * 0.02) * idleWeight;
+      gUpperArmZL += -0.11 * idleWeight;
+      gLowerArmXL += 0.24 * idleWeight;
+
+      gUpperArmXR += (-0.06 + wBreath * 0.02) * idleWeight;
+      gUpperArmZR += 0.11 * idleWeight;
+      gLowerArmXR += 0.22 * idleWeight;
+    } else if (this.archetype === 'npc-bandit') {
+      // Armed thug / bandit: street posture with gun arm relaxed beside thigh
+      gPelvisYaw += -0.1 * idleWeight;
+      gChestYaw += 0.08 * idleWeight;
+      gUpperLegZL += -0.035 * idleWeight;
+      gUpperLegZR += 0.035 * idleWeight;
+      gUpperArmXL += 0.02 * idleWeight;
+      gUpperArmZL += -0.09 * idleWeight;
+      gLowerArmXL += 0.16 * idleWeight;
+      gUpperArmXR += 0.06 * idleWeight;
+      gUpperArmZR += 0.1 * idleWeight;
+      gLowerArmXR += 0.24 * idleWeight;
+    } else if (this.archetype === 'npc-thug') {
+      // Heavy brawler NPC: wide shoulders, loose heavy arms
+      gChestX += -0.04 * idleWeight;
+      gUpperLegZL += -0.055 * idleWeight;
+      gUpperLegZR += 0.055 * idleWeight;
+      gUpperArmZL += -0.14 * idleWeight;
+      gUpperArmZR += 0.14 * idleWeight;
+      gLowerArmXL += 0.22 * idleWeight;
+      gLowerArmXR += 0.22 * idleWeight;
+    } else {
+      // Standard / Prisoner / Robot / Basic NPC: balanced natural breathing idle
+      gPelvisYaw += -0.05 * idleWeight;
+      gChestYaw += 0.05 * idleWeight;
+      gUpperLegZL += -0.03 * idleWeight;
+      gUpperLegZR += 0.03 * idleWeight;
+      gUpperArmZL += -0.08 * idleWeight;
+      gUpperArmZR += 0.08 * idleWeight;
+      gLowerArmXL += 0.14 * idleWeight;
+      gLowerArmXR += 0.14 * idleWeight;
     }
 
     // 5. Airborne (Jump / Fall)
@@ -1808,30 +2077,31 @@ export class CharacterAnimator {
         uLegLZ = THREE.MathUtils.lerp(uLegLZ, -0.07, fb);
         uLegRZ = THREE.MathUtils.lerp(uLegRZ, 0.07, fb);
 
-        // Arms gracefully spread/poised for chaos energy levitation
+        // Serene hovering arms relaxed outward/downward when stationary, sweeping back dynamically when flying forward
+        const hoverSpread = Math.abs(fwdEffort) * 0.12;
         uArmLX = THREE.MathUtils.lerp(
           uArmLX,
-          0.16 - fwdEffort * 0.14 + Math.sin(this.idleTime * 2.4) * 0.07,
+          0.02 - fwdEffort * 0.24 + Math.sin(this.idleTime * 2.2) * 0.045,
           fb,
         );
         uArmLZ = THREE.MathUtils.lerp(
           uArmLZ,
-          -0.44 - Math.cos(this.idleTime * 2.0) * 0.05,
+          -0.28 - hoverSpread - Math.cos(this.idleTime * 2.0) * 0.035,
           fb,
         );
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.56, fb);
+        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.24 + Math.max(0, fwdEffort) * 0.12, fb);
 
         uArmRX = THREE.MathUtils.lerp(
           uArmRX,
-          0.22 - fwdEffort * 0.14 + Math.cos(this.idleTime * 2.4) * 0.07,
+          0.04 - fwdEffort * 0.24 + Math.cos(this.idleTime * 2.2) * 0.045,
           fb,
         );
         uArmRZ = THREE.MathUtils.lerp(
           uArmRZ,
-          0.44 + Math.sin(this.idleTime * 2.0) * 0.05,
+          0.28 + hoverSpread + Math.sin(this.idleTime * 2.0) * 0.035,
           fb,
         );
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.62, fb);
+        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.24 + Math.max(0, fwdEffort) * 0.12, fb);
 
         if (this.archetype === 'thor' && fwdEffort > 0.04) {
           const thorFwd = THREE.MathUtils.smoothstep(fwdEffort, 0.04, 0.34);
@@ -1866,21 +2136,21 @@ export class CharacterAnimator {
           if (hipPoseMix > 0.001) {
             pRotY = THREE.MathUtils.lerp(pRotY, -0.14, hipPoseMix);
             chestY = THREE.MathUtils.lerp(chestY, 0.12, hipPoseMix);
-            // Keep right hand gracefully on hip while hovering with purple magnetic powers
-            uArmRX = THREE.MathUtils.lerp(uArmRX, 0.14, hipPoseMix);
-            uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.56, hipPoseMix);
-            lArmRX = THREE.MathUtils.lerp(lArmRX, 1.24, hipPoseMix);
-            rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.22, hipPoseMix);
-            rightHandRotZ = THREE.MathUtils.lerp(rightHandRotZ, -0.35, hipPoseMix);
-            // Left palm lifted forward channeling magnetic orb/shards
+            // Right hand planted gracefully on hip while hovering
+            uArmRX = THREE.MathUtils.lerp(uArmRX, -0.14, hipPoseMix);
+            uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.34, hipPoseMix);
+            lArmRX = THREE.MathUtils.lerp(lArmRX, 0.78, hipPoseMix);
+            rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.2, hipPoseMix);
+            rightHandRotZ = THREE.MathUtils.lerp(rightHandRotZ, -0.28, hipPoseMix);
+            // Left arm relaxed low beside waist with subtle magnetic palm float
             uArmLX = THREE.MathUtils.lerp(
               uArmLX,
-              0.78 + Math.sin(this.idleTime * 2.4) * 0.06,
+              0.12 + Math.sin(this.idleTime * 2.4) * 0.045,
               hipPoseMix,
             );
-            uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.32, hipPoseMix);
-            lArmLX = THREE.MathUtils.lerp(lArmLX, 0.62, hipPoseMix);
-            leftHandRotX = THREE.MathUtils.lerp(leftHandRotX, 0.24, hipPoseMix);
+            uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.2, hipPoseMix);
+            lArmLX = THREE.MathUtils.lerp(lArmLX, 0.26, hipPoseMix);
+            leftHandRotX = THREE.MathUtils.lerp(leftHandRotX, 0.18, hipPoseMix);
           }
         }
       }
@@ -2559,654 +2829,99 @@ export class CharacterAnimator {
       chestX = THREE.MathUtils.lerp(chestX, -0.08, db);
     }
 
-    // 8b. Additive Casting Pose Overlay
+    // 8b. Crossfaded Casting Pose Overlay (zero abrupt cuts when chaining or interrupting casts)
     if (this.castKind) {
-      const p = THREE.MathUtils.clamp(this.castElapsed / Math.max(this.castDuration, 0.01), 0, 1);
-      const env = Math.sin(p * Math.PI);
-      if (this.castKind === 'bolt-right') {
-        const thrust = smoothstep(0.18, 0.55, p) * (1 - smoothstep(0.65, 1.0, p));
-        const windup = smoothstep(0, 0.22, p) * (1 - smoothstep(0.22, 0.45, p));
-        uArmRX += thrust * 1.48 - windup * 0.45;
-        uArmRZ += thrust * 0.08;
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.14, thrust);
-        chestY += thrust * 0.24 - windup * 0.18;
-      } else if (this.castKind === 'bolt-left') {
-        const thrust = smoothstep(0.18, 0.55, p) * (1 - smoothstep(0.65, 1.0, p));
-        const windup = smoothstep(0, 0.22, p) * (1 - smoothstep(0.22, 0.45, p));
-        uArmLX += thrust * 1.48 - windup * 0.45;
-        uArmLZ -= thrust * 0.08;
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.14, thrust);
-        chestY -= thrust * 0.24 - windup * 0.18;
-      } else if (this.castKind === 'teleport') {
-        uArmLX += env * 0.95;
-        uArmRX += env * 0.95;
-        uArmLZ -= env * 0.28;
-        uArmRZ += env * 0.28;
-        lArmLX += env * 0.55;
-        lArmRX += env * 0.55;
-        chestX += env * 0.1;
-      } else if (this.castKind === 'implosion') {
-        const focus = smoothstep(0.0, 0.45, p) * (1 - smoothstep(0.6, 1.0, p));
-        const release = smoothstep(0.4, 0.65, p) * (1 - smoothstep(0.7, 1.0, p));
-        uArmLX += focus * 1.2 + release * 0.35;
-        uArmRX += focus * 1.2 + release * 0.35;
-        uArmLZ += focus * 0.24 - release * 0.36;
-        uArmRZ -= focus * 0.24 - release * 0.36;
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.42, focus);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.42, focus);
-        chestX -= release * 0.18 - focus * 0.1;
-      } else if (this.castKind === 'revive') {
-        const charge = smoothstep(0.0, 0.44, p) * (1 - smoothstep(0.44, 0.56, p));
-        const burst = smoothstep(0.42, 0.55, p) * (1 - smoothstep(0.7, 1.0, p));
-        pPosY += charge * 0.22 + burst * 0.12;
-        uArmLX += charge * 0.72 + burst * 0.48;
-        uArmRX += charge * 0.72 + burst * 0.48;
-        uArmLZ += charge * 0.22 - burst * 0.92;
-        uArmRZ -= charge * 0.22 - burst * 0.92;
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.95, charge);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.95, charge);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.16, burst);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.16, burst);
-        chestX += charge * 0.14 - burst * 0.26;
-        headX += charge * 0.18 + burst * 0.2;
-      } else if (this.castKind === 'mental-focus') {
-        // Emma Frost hand raised gracefully to forehead
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.62, env);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.36, env);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 1.65, env);
-        chestY -= env * 0.16;
-        headX += env * 0.08;
-      } else if (this.castKind === 'diamond-cast') {
-        // Crystalline brace & arm cross-flash
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.05, env);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.05, env);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, 0.32, env);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, -0.32, env);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 1.15, env);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 1.15, env);
-        chestX -= env * 0.12;
-      } else if (this.castKind === 'crown-transform') {
-        // Smooth front-to-back head tilt/slide as tousled hair sweeps back into the Crown
-        const dip = smoothstep(0.0, 0.26, p) * (1 - smoothstep(0.26, 0.5, p));
-        const arch = smoothstep(0.28, 0.62, p) * (1 - smoothstep(0.68, 1.0, p));
-        headX += -dip * 0.24 + arch * 0.34;
-        chestX -= arch * 0.14;
-        uArmLZ -= arch * 0.22;
-        uArmRZ += arch * 0.22;
-      } else if (this.castKind === 'sword-summon-open') {
-        // Dramatic outward double-arm opening as dual Necroswords materialize
-        const spread = smoothstep(0.0, 0.38, p) * (1 - smoothstep(0.62, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.48, spread);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.48, spread);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -1.16, spread);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 1.16, spread);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.22, spread);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.22, spread);
-        chestX = THREE.MathUtils.lerp(chestX, -0.16, spread);
-        headX += spread * 0.14;
-      } else if (this.castKind === 'sword-throw-right' || this.castKind === 'sword-throw') {
-        // Aggressive right-side whip throw with deep shoulder coil and rapid forward snap
-        const wind = smoothstep(0, 0.2, p) * (1 - smoothstep(0.2, 0.38, p));
-        const whip = smoothstep(0.18, 0.44, p) * (1 - smoothstep(0.6, 1.0, p));
-        const blend = Math.max(wind, whip);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -1.28 * wind + 2.32 * whip, blend);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.88 * wind + 0.16 * whip, blend);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.08, whip);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.35 * whip, whip);
-        chestY += -0.62 * wind + 0.72 * whip;
-        chestZ += -0.22 * wind + 0.16 * whip;
-        chestX -= whip * 0.28 - wind * 0.1;
-      } else if (this.castKind === 'sword-throw-left') {
-        // Aggressive left-side whip throw with deep shoulder coil and rapid forward snap
-        const wind = smoothstep(0, 0.2, p) * (1 - smoothstep(0.2, 0.38, p));
-        const whip = smoothstep(0.18, 0.44, p) * (1 - smoothstep(0.6, 1.0, p));
-        const blend = Math.max(wind, whip);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -1.28 * wind + 2.32 * whip, blend);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.88 * wind - 0.16 * whip, blend);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.08, whip);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.35 * whip, whip);
-        chestY += 0.62 * wind - 0.72 * whip;
-        chestZ += 0.22 * wind - 0.16 * whip;
-        chestX -= whip * 0.28 - wind * 0.1;
-      } else if (this.castKind === 'sword-slash-right') {
-        // Fierce sweeping right-hand cleave with aggressive lunge and torso torque
-        const wind = smoothstep(0, 0.18, p) * (1 - smoothstep(0.18, 0.36, p));
-        const slash = smoothstep(0.16, 0.44, p) * (1 - smoothstep(0.62, 1.0, p));
-        const blend = Math.max(wind, slash);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.25 * wind + 1.88 * slash, blend);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 1.18 * wind - 0.46 * slash, blend);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.16, slash);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.28 * slash, slash);
-        chestY += -0.58 * wind + 0.76 * slash;
-        chestZ += -0.18 * wind + 0.18 * slash;
-        chestX -= slash * 0.28;
-      } else if (this.castKind === 'sword-slash-left') {
-        // Fierce sweeping left-hand cleave with aggressive lunge and torso torque
-        const wind = smoothstep(0, 0.18, p) * (1 - smoothstep(0.18, 0.36, p));
-        const slash = smoothstep(0.16, 0.44, p) * (1 - smoothstep(0.62, 1.0, p));
-        const blend = Math.max(wind, slash);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.25 * wind + 1.88 * slash, blend);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -1.18 * wind + 0.46 * slash, blend);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.16, slash);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.28 * slash, slash);
-        chestY += 0.58 * wind - 0.76 * slash;
-        chestZ += 0.18 * wind - 0.18 * slash;
-        chestX -= slash * 0.28;
-      } else if (this.castKind === 'sword-slash-dual') {
-        // Ferocious twin Necrosword X-cross lunge
-        const wind = smoothstep(0, 0.2, p) * (1 - smoothstep(0.2, 0.38, p));
-        const cross = smoothstep(0.18, 0.48, p) * (1 - smoothstep(0.64, 1.0, p));
-        const blend = Math.max(wind, cross);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.15 * wind + 1.82 * cross, blend);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.15 * wind + 1.82 * cross, blend);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -1.28 * wind + 0.38 * cross, blend);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 1.28 * wind - 0.38 * cross, blend);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.18, cross);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.18, cross);
-        chestX -= cross * 0.34 - wind * 0.2;
-      } else if (this.castKind === 'npc-pistol-shoot') {
-        const kick = Math.sin(Math.min(1, p * 1.45) * Math.PI);
-        const settle = 1 - smoothstep(0.55, 1.0, p);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.54 + kick * 0.32, settle);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.05, settle);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.08 + kick * 0.18, settle);
-        chestX += kick * 0.12;
-        headX += kick * 0.08;
-      } else if (this.castKind === 'npc-punch-right') {
-        const wind = smoothstep(0, 0.22, p) * (1 - smoothstep(0.22, 0.42, p));
-        const jab = smoothstep(0.2, 0.52, p) * (1 - smoothstep(0.64, 1.0, p));
-        const blend = Math.max(wind, jab);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.35 * wind + 1.56 * jab, blend);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.15, jab);
-        chestY += -0.24 * wind + 0.38 * jab;
-        chestX -= jab * 0.16;
-      } else if (this.castKind === 'npc-punch-left') {
-        const wind = smoothstep(0, 0.22, p) * (1 - smoothstep(0.22, 0.42, p));
-        const jab = smoothstep(0.2, 0.52, p) * (1 - smoothstep(0.64, 1.0, p));
-        const blend = Math.max(wind, jab);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.35 * wind + 1.56 * jab, blend);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.15, jab);
-        chestY += 0.24 * wind - 0.38 * jab;
-        chestX -= jab * 0.16;
-      } else if (this.castKind === 'green-charge-slam') {
-        // Raise & gather green energy high (0..0.55) then smash arm downward (0.55..1.0)
-        const raise = smoothstep(0.0, 0.38, p) * (1 - smoothstep(0.45, 0.62, p));
-        const slam = smoothstep(0.46, 0.68, p) * (1 - smoothstep(0.8, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.65, raise);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.28, raise);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.35, raise);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.72, slam);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.64, slam);
-        chestX = THREE.MathUtils.lerp(chestX, -0.14 * raise + 0.38 * slam, Math.max(raise, slam));
-        pPosY -= slam * 0.12;
-      } else if (this.castKind === 'hero-landing') {
-        // Poised crouched one-knee / one-hand superhero landing pose
-        const drop = smoothstep(0.0, 0.25, p) * (1 - smoothstep(0.68, 1.0, p));
-        pPosY = THREE.MathUtils.lerp(pPosY, 0.56, drop);
-        chestX = THREE.MathUtils.lerp(chestX, -0.46, drop);
-        headX = THREE.MathUtils.lerp(headX, 0.38, drop);
-        uLegLX = THREE.MathUtils.lerp(uLegLX, 1.05, drop);
-        lLegLX = THREE.MathUtils.lerp(lLegLX, -1.55, drop);
-        uLegRX = THREE.MathUtils.lerp(uLegRX, -0.52, drop);
-        lLegRX = THREE.MathUtils.lerp(lLegRX, -1.15, drop);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.96, drop);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.12, drop);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.58, drop);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.42, drop);
-      } else if (this.castKind === 'magneto-throw-right') {
-        const wind = smoothstep(0, 0.25, p) * (1 - smoothstep(0.25, 0.48, p));
-        const thrust = smoothstep(0.22, 0.55, p) * (1 - smoothstep(0.68, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.42 * wind + 1.62 * thrust, Math.max(wind, thrust));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.45 * wind + 0.12 * thrust, Math.max(wind, thrust));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.12, thrust);
-        chestY += -0.28 * wind + 0.36 * thrust;
-      } else if (this.castKind === 'magneto-throw-left') {
-        const wind = smoothstep(0, 0.25, p) * (1 - smoothstep(0.25, 0.48, p));
-        const thrust = smoothstep(0.22, 0.55, p) * (1 - smoothstep(0.68, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.42 * wind + 1.62 * thrust, Math.max(wind, thrust));
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.45 * wind - 0.12 * thrust, Math.max(wind, thrust));
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.12, thrust);
-        chestY += 0.28 * wind - 0.36 * thrust;
-      } else if (this.castKind === 'meteor-raise') {
-        const gather = smoothstep(0, 0.35, p) * (1 - smoothstep(0.72, 1.0, p));
-        const hurl = smoothstep(0.72, 0.86, p) * (1 - smoothstep(0.92, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.75 * gather + 1.5 * hurl, Math.max(gather, hurl));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.18, gather);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.2, Math.max(gather, hurl));
-        chestX = THREE.MathUtils.lerp(chestX, 0.16 * gather - 0.28 * hurl, Math.max(gather, hurl));
-        headX = THREE.MathUtils.lerp(headX, 0.26 * gather, gather);
-      } else if (this.castKind === 'qs-time-slam') {
-        // Quicksilver raises arm then forcefully whips hand toward the ground
-        const raise = smoothstep(0, 0.26, p) * (1 - smoothstep(0.26, 0.44, p));
-        const slam = smoothstep(0.28, 0.56, p) * (1 - smoothstep(0.72, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.35 * raise + 0.52 * slam, Math.max(raise, slam));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.42 * raise + 0.18 * slam, Math.max(raise, slam));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.16, Math.max(raise, slam));
-        chestX = THREE.MathUtils.lerp(chestX, -0.34 * slam, slam);
-        pPosY -= slam * 0.16;
-      } else if (this.castKind === 'qs-finisher-punch') {
-        const wind = smoothstep(0, 0.22, p) * (1 - smoothstep(0.22, 0.45, p));
-        const smash = smoothstep(0.22, 0.55, p) * (1 - smoothstep(0.7, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.7 * wind + 1.92 * smash, Math.max(wind, smash));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.1, smash);
-        chestY += -0.45 * wind + 0.65 * smash;
-        chestX -= smash * 0.28;
-      } else if (this.castKind === 'strange-disc-cast') {
-        // Sweeping horizontal wrist flick launching flat orange magical discs
-        const wind = smoothstep(0, 0.22, p) * (1 - smoothstep(0.22, 0.42, p));
-        const whip = smoothstep(0.2, 0.56, p) * (1 - smoothstep(0.66, 1.0, p));
-        const blend = Math.max(wind, whip);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.55 * wind + 1.44 * whip, blend);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.85 * wind - 0.14 * whip, blend);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.14, whip);
-        rightHandRotZ = THREE.MathUtils.lerp(rightHandRotZ, -0.52 * whip, blend);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.62 * whip, whip);
-        chestY += -0.34 * wind + 0.46 * whip;
-        chestX -= whip * 0.12;
-      } else if (this.castKind === 'strange-shield-cast') {
-        // Deliberate circular conjuring arm sweep synced with Mystic Shield sparks forming
-        const sweep = smoothstep(0.0, 0.42, p);
-        const hold = smoothstep(0.38, 0.72, p) * (1 - smoothstep(0.76, 1.0, p));
-        const angle = sweep * Math.PI * 1.1;
-        const arcWeight = sweep * (1 - smoothstep(0.75, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(
-          uArmRX,
-          1.15 + Math.sin(angle) * 0.55 + hold * 0.25,
-          arcWeight,
+      const bp = this.basePoseScratch;
+      bp.pPosX = pPosX;
+      bp.pPosY = pPosY;
+      bp.pRotX = pRotX;
+      bp.pRotY = pRotY;
+      bp.pRotZ = pRotZ;
+      bp.waistY = waistY;
+      bp.chestX = chestX;
+      bp.chestY = chestY;
+      bp.chestZ = chestZ;
+      bp.headX = headX;
+      bp.headY = headY;
+      bp.headZ = headZ;
+      bp.uLegLX = uLegLX;
+      bp.uLegLY = uLegLY;
+      bp.uLegLZ = uLegLZ;
+      bp.lLegLX = lLegLX;
+      bp.lLegLZ = lLegLZ;
+      bp.footLX = footLX;
+      bp.uLegRX = uLegRX;
+      bp.uLegRY = uLegRY;
+      bp.uLegRZ = uLegRZ;
+      bp.lLegRX = lLegRX;
+      bp.lLegRZ = lLegRZ;
+      bp.footRX = footRX;
+      bp.uArmLX = uArmLX;
+      bp.uArmLY = uArmLY;
+      bp.uArmLZ = uArmLZ;
+      bp.lArmLX = lArmLX;
+      bp.leftHandRotX = leftHandRotX;
+      bp.leftHandRotZ = leftHandRotZ;
+      bp.uArmRX = uArmRX;
+      bp.uArmRY = uArmRY;
+      bp.uArmRZ = uArmRZ;
+      bp.lArmRX = lArmRX;
+      bp.rightHandRotX = rightHandRotX;
+      bp.rightHandRotZ = rightHandRotZ;
+
+      const inPose = this.inPoseScratch;
+      copyJointPose(inPose, bp);
+      this.applyCastOverlay(this.castKind, this.castElapsed, this.castDuration, inPose);
+
+      if (this.outgoingCastKind) {
+        const outPose = this.outPoseScratch;
+        copyJointPose(outPose, bp);
+        this.applyCastOverlay(
+          this.outgoingCastKind,
+          this.outgoingCastElapsed,
+          this.outgoingCastDuration,
+          outPose,
         );
-        uArmRZ = THREE.MathUtils.lerp(
-          uArmRZ,
-          0.18 + Math.cos(angle) * 0.52,
-          arcWeight,
-        );
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.72 + hold * 0.28, arcWeight);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.92 + hold * 0.35, arcWeight);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.34, arcWeight);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.86, arcWeight);
-        chestY += Math.cos(angle) * 0.16 * arcWeight;
-        chestX -= hold * 0.08;
-      } else if (this.castKind === 'strange-clones-cast') {
-        // Coordinated clones pose: tilted slightly left, raising right hand to emit spark beam
-        chestZ = THREE.MathUtils.lerp(chestZ, 0.14, env);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.46, env);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.12, env);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.18, env);
-        rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.45, env);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.48, env);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.35, env);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.85, env);
-      } else if (this.castKind === 'strange-clones-precast') {
-        // Detailed Doctor Strange eldritch hand-weaving animation BEFORE summoning clones
-        const weave = smoothstep(0.0, 0.52, p);
-        const openSnap = smoothstep(0.54, 0.88, p) * (1 - smoothstep(0.9, 1.0, p));
-        const circleAngle = weave * Math.PI * 2.2;
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.12 + Math.sin(circleAngle) * 0.26, weave);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.12 + Math.cos(circleAngle) * 0.26, weave);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.2 - openSnap * 0.55, Math.max(weave, openSnap));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.2 + openSnap * 0.55, Math.max(weave, openSnap));
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 1.15 - openSnap * 0.85, Math.max(weave, openSnap));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 1.15 - openSnap * 0.85, Math.max(weave, openSnap));
-        chestX -= openSnap * 0.14;
-      } else if (this.castKind === 'purgatory-grasp-cast') {
-        // Lift palms skyward (0..0.62) then forcefully snap both hands downward for ground slam (0.62..1.0)
-        const lift = smoothstep(0.0, 0.45, p) * (1 - smoothstep(0.58, 0.72, p));
-        const slam = smoothstep(0.6, 0.82, p) * (1 - smoothstep(0.86, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 2.35 * lift + 0.52 * slam, Math.max(lift, slam));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.35 * lift + 0.52 * slam, Math.max(lift, slam));
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.45 * lift - 0.16 * slam, Math.max(lift, slam));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.45 * lift + 0.16 * slam, Math.max(lift, slam));
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.28, Math.max(lift, slam));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.28, Math.max(lift, slam));
-        chestX += lift * 0.16 - slam * 0.34;
-        headX += lift * 0.2;
-      } else if (this.castKind === 'agatha-bolt-right') {
-        const thrust = smoothstep(0.14, 0.52, p) * (1 - smoothstep(0.64, 1.0, p));
-        uArmRX += thrust * 1.48;
-        uArmRZ += thrust * 0.12;
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.16, thrust);
-        rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.5, thrust);
-        chestY += thrust * 0.24;
-      } else if (this.castKind === 'agatha-bolt-left') {
-        const thrust = smoothstep(0.14, 0.52, p) * (1 - smoothstep(0.64, 1.0, p));
-        uArmLX += thrust * 1.48;
-        uArmLZ -= thrust * 0.12;
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.16, thrust);
-        leftHandRotX = THREE.MathUtils.lerp(leftHandRotX, -0.5, thrust);
-        chestY -= thrust * 0.24;
-      } else if (this.castKind === 'supreme-beam-bolt') {
-        const snap = smoothstep(0.1, 0.45, p) * (1 - smoothstep(0.58, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.54, snap);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.14, snap);
-        rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.75, snap);
-        chestY += snap * 0.28;
-      } else if (this.castKind === 'zombie-stone-explosion') {
-        // Wanda Zombie levitates, raises clawed hands drawing stones in, then blasts outward
-        const gather = smoothstep(0.0, 0.65, p) * (1 - smoothstep(0.68, 0.8, p));
-        const release = smoothstep(0.68, 0.85, p) * (1 - smoothstep(0.88, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 2.2 * gather + 0.65 * release, Math.max(gather, release));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.2 * gather + 0.65 * release, Math.max(gather, release));
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.58 * gather - 1.1 * release, Math.max(gather, release));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.58 * gather + 1.1 * release, Math.max(gather, release));
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.55 * gather + 0.15 * release, Math.max(gather, release));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.55 * gather + 0.15 * release, Math.max(gather, release));
-        chestX += gather * 0.18 - release * 0.28;
-        headX += gather * 0.28;
-      } else if (this.castKind === 'ancient-one-extract') {
-        // Controlled martial-arts Astral Extraction: pull right palm back (0..0.42), sharp palm thrust into chest (0.42..0.72), hold poised
-        const wind = smoothstep(0.0, 0.34, p) * (1 - smoothstep(0.36, 0.52, p));
-        const thrust = smoothstep(0.38, 0.56, p) * (1 - smoothstep(0.82, 1.0, p));
-        const blend = Math.max(wind, thrust);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.68 * wind + 1.56 * thrust, blend);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.38 * wind + 0.06 * thrust, blend);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 1.38 * wind + 0.06 * thrust, blend);
-        rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.45 * thrust, thrust);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.65 * wind + 0.38 * thrust, blend);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.28, blend);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.92, blend);
-        chestY += -0.42 * wind + 0.34 * thrust;
-        chestX -= thrust * 0.22 - wind * 0.06;
-        headX += thrust * 0.14;
-      } else if (this.castKind === 'vision-bolt') {
-        // Crisp forward projection snap when releasing explosive Mind Bolt
-        chestX -= env * 0.28;
-        headX -= env * 0.14;
-        uArmLX += env * 0.42;
-        uArmRX += env * 0.42;
-        uArmLZ -= env * 0.18;
-        uArmRZ += env * 0.18;
-      } else if (this.castKind === 'vision-bolt-small') {
-        // Simple subtle torso & head forward lean when releasing small Mind Stone bolts
-        const pulse = Math.sin(p * Math.PI);
-        chestX -= pulse * 0.22;
-        headX -= pulse * 0.24;
-      } else if (this.castKind === 'invisible-disc-throw') {
-        // Forcefield Barrier 0.7s throw: coil back (0..0.3), horizontal discus whip throw forward (0.3..0.68), poised follow-through
-        const wind = smoothstep(0.0, 0.26, p) * (1 - smoothstep(0.26, 0.44, p));
-        const whip = smoothstep(0.24, 0.52, p) * (1 - smoothstep(0.74, 1.0, p));
-        const blend = Math.max(wind, whip);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.45 * wind + 1.54 * whip, blend);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 1.05 * wind - 0.12 * whip, blend);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.92 * wind + 0.12 * whip, blend);
-        rightHandRotZ = THREE.MathUtils.lerp(rightHandRotZ, -0.48 * whip, blend);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.58 * whip, whip);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.38 * whip, whip);
-        chestY += -0.52 * wind + 0.62 * whip;
-        chestX -= whip * 0.16 - wind * 0.06;
-      } else if (this.castKind === 'vampire-stomp-dive') {
-        // Rapid headfirst / fist-downward Ground Stomp plunge pose
-        const dive = smoothstep(0.0, 0.2, p) * (1 - smoothstep(0.82, 1.0, p));
-        pRotX = THREE.MathUtils.lerp(pRotX, -0.64, dive);
-        chestX = THREE.MathUtils.lerp(chestX, -0.45, dive);
-        headX = THREE.MathUtils.lerp(headX, 0.56, dive);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.25, dive);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.08, dive);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.08, dive);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.45, dive);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.32, dive);
-        uLegLX = THREE.MathUtils.lerp(uLegLX, 0.35, dive);
-        lLegLX = THREE.MathUtils.lerp(lLegLX, -0.78, dive);
-        uLegRX = THREE.MathUtils.lerp(uLegRX, -0.28, dive);
-        lLegRX = THREE.MathUtils.lerp(lLegRX, -0.22, dive);
-      } else if (this.castKind === 'cap-shield-throw') {
-        const wind = smoothstep(0, 0.26, p) * (1 - smoothstep(0.26, 0.45, p));
-        const whip = smoothstep(0.24, 0.6, p) * (1 - smoothstep(0.68, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.45 * wind + 1.42 * whip, Math.max(wind, whip));
-        uArmLY = THREE.MathUtils.lerp(uArmLY, -1.05 * wind + 0.55 * whip, Math.max(wind, whip));
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -1.1 * wind - 0.12 * whip, Math.max(wind, whip));
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.85 * wind + 0.14 * whip, Math.max(wind, whip));
-        chestY += 0.48 * wind - 0.58 * whip;
-      } else if (this.castKind === 'cap-shield-catch') {
-        const catchT = smoothstep(0, 0.35, p) * (1 - smoothstep(0.45, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.24, catchT);
-        uArmLY = THREE.MathUtils.lerp(uArmLY, -0.58, catchT);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, 0.18, catchT);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.85, catchT);
-        chestY += 0.24 * catchT;
-      } else if (this.castKind === 'cap-combo-1') {
-        // Strike 1: Left-hand shield horizontal sweep
-        const swing = smoothstep(0.05, 0.48, p) * (1 - smoothstep(0.55, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.34, swing);
-        uArmLY = THREE.MathUtils.lerp(uArmLY, -0.95 + p * 1.15, swing);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.25, swing);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.72, swing);
-        chestY -= 0.44 * swing;
-        chestX -= 0.16 * swing;
-      } else if (this.castKind === 'cap-combo-2') {
-        // Strike 2: Right-hand super-soldier punch
-        const thrust = smoothstep(0.08, 0.42, p) * (1 - smoothstep(0.52, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.62, thrust);
-        uArmRY = THREE.MathUtils.lerp(uArmRY, 0.24, thrust);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.08, thrust);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.52, thrust);
-        chestY += 0.48 * thrust;
-        chestX -= 0.18 * thrust;
-      } else if (this.castKind === 'cap-combo-3') {
-        // Strike 3: Heavy rising / diagonal shield smash
-        const slam = smoothstep(0.08, 0.52, p) * (1 - smoothstep(0.62, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.88, slam);
-        uArmLY = THREE.MathUtils.lerp(uArmLY, -0.42, slam);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, 0.34, slam);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.58, slam);
-        chestY -= 0.56 * slam;
-        chestX -= 0.24 * slam;
-      } else if (this.castKind === 'mjolnir-combo-1') {
-        // Thor 1: Forehand horizontal Mjolnir sweep
-        const swing = smoothstep(0.06, 0.48, p) * (1 - smoothstep(0.56, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.25, swing);
-        uArmRY = THREE.MathUtils.lerp(uArmRY, 0.85 - p * 1.35, swing);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.35, swing);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.18, swing);
-        chestY += 0.46 * swing;
-      } else if (this.castKind === 'mjolnir-combo-2') {
-        // Thor 2: Backhand diagonal upward hammer swing
-        const swing = smoothstep(0.06, 0.5, p) * (1 - smoothstep(0.58, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.68, swing);
-        uArmRY = THREE.MathUtils.lerp(uArmRY, -0.75 + p * 1.45, swing);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, -0.22, swing);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.14, swing);
-        chestY -= 0.48 * swing;
-        chestX -= 0.14 * swing;
-      } else if (this.castKind === 'mjolnir-combo-3') {
-        // Thor 3: Overhead heavy Mjolnir thunder smash
-        const rise = smoothstep(0, 0.32, p) * (1 - smoothstep(0.32, 0.5, p));
-        const smash = smoothstep(0.28, 0.62, p) * (1 - smoothstep(0.68, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 2.75 * rise + 1.08 * smash, Math.max(rise, smash));
-        uArmRY = THREE.MathUtils.lerp(uArmRY, 0.25 * smash, smash);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.18, Math.max(rise, smash));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.14, Math.max(rise, smash));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.9 * rise + 0.55 * smash, Math.max(rise, smash));
-        chestX += 0.18 * rise - 0.36 * smash;
-      } else if (this.castKind === 'thor-mjolnir-throw') {
-        const wind = smoothstep(0, 0.24, p) * (1 - smoothstep(0.24, 0.42, p));
-        const hurl = smoothstep(0.22, 0.56, p) * (1 - smoothstep(0.65, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.55 * wind + 1.62 * hurl, Math.max(wind, hurl));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.65 * wind + 0.08 * hurl, Math.max(wind, hurl));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.65 * wind + 0.1 * hurl, Math.max(wind, hurl));
-        chestY += -0.45 * wind + 0.56 * hurl;
-        chestX -= 0.18 * hurl;
-      } else if (this.castKind === 'thor-mjolnir-catch') {
-        const catchT = smoothstep(0, 0.34, p) * (1 - smoothstep(0.42, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.44, catchT);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.22, catchT);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.42, catchT);
-        chestY -= 0.2 * catchT;
-      } else if (this.castKind === 'silver-sonic-blast') {
-        // Draw back briefly then thrust BOTH hands straight forward unleashing the sonic wave
-        const pull = smoothstep(0, 0.2, p) * (1 - smoothstep(0.2, 0.4, p));
-        const thrust = smoothstep(0.18, 0.48, p) * (1 - smoothstep(0.68, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.45 * pull + 1.58 * thrust, Math.max(pull, thrust));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.45 * pull + 1.58 * thrust, Math.max(pull, thrust));
-        uArmLY = THREE.MathUtils.lerp(uArmLY, 0.18 * thrust, thrust);
-        uArmRY = THREE.MathUtils.lerp(uArmRY, -0.18 * thrust, thrust);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.18 * pull, Math.max(pull, thrust));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.18 * pull, Math.max(pull, thrust));
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.9 * pull + 0.08 * thrust, Math.max(pull, thrust));
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.9 * pull + 0.08 * thrust, Math.max(pull, thrust));
-        leftHandRotX = THREE.MathUtils.lerp(leftHandRotX, -0.65 * thrust, thrust);
-        rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.65 * thrust, thrust);
-        chestX -= thrust * 0.24 - pull * 0.1;
-      } else if (this.castKind === 'silver-cosmic-blast') {
-        const thrust = smoothstep(0.05, 0.45, p) * (1 - smoothstep(0.6, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.52, thrust);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.52, thrust);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.12, thrust);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.12, thrust);
-        chestX -= thrust * 0.2;
-      } else if (this.castKind === 'storm-lightning-cast') {
-        const hurl = smoothstep(0.06, 0.45, p) * (1 - smoothstep(0.64, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.62, hurl);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.14, hurl);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.1, hurl);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.24, hurl);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.28, hurl);
-        chestY += 0.34 * hurl;
-        chestX -= 0.18 * hurl;
-      } else if (this.castKind === 'storm-ice-create') {
-        // Specifically raise the LEFT hand skyward to conjure the sharp ice spear beside the right side
-        const raise = smoothstep(0.0, 0.42, p) * (1 - smoothstep(0.84, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 2.55, raise);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.24, raise);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.22, raise);
-        leftHandRotX = THREE.MathUtils.lerp(leftHandRotX, -0.3, raise);
-        // Right arm held poised slightly away from body beside the conjured spear
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.54, raise);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.62, raise);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.32, raise);
-        chestY += -0.18 * raise;
-        chestX += 0.08 * raise;
-      } else if (this.castKind === 'storm-ice-launch') {
-        // Sweep right hand forward launching the conjured ice spear toward aim
-        const sweep = smoothstep(0.04, 0.46, p) * (1 - smoothstep(0.62, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.48, sweep);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.32, sweep);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.56, sweep);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.12, sweep);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.12, sweep);
-        chestY += 0.38 * sweep;
-        chestX -= 0.18 * sweep;
-      } else if (this.castKind === 'mystique-gun-shoot') {
-        // Brisk arm raise & pistol shot then rapid snap back to relaxed pistol hold
-        const raise = smoothstep(0.0, 0.28, p) * (1 - smoothstep(0.55, 1.0, p));
-        const recoil = smoothstep(0.18, 0.42, p) * (1 - smoothstep(0.42, 0.85, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.56 + recoil * 0.24, raise);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.04, raise);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.08 + recoil * 0.12, raise);
-        rightHandRotX = THREE.MathUtils.lerp(rightHandRotX, -0.04 + recoil * 0.16, raise);
-        chestY += 0.18 * raise;
-        chestX += recoil * 0.08;
-      } else if (this.castKind === 'mystique-morph') {
-        // Fluid acrobatic arm cross-sweep during blue scale metamorphosis
-        const sweep = smoothstep(0.0, 0.4, p) * (1 - smoothstep(0.6, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 1.15, sweep);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, 0.36 - sweep * 0.75, sweep);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.85, sweep);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.15, sweep);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, -0.36 + sweep * 0.75, sweep);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.85, sweep);
-        chestY += Math.sin(p * Math.PI * 2) * 0.28 * sweep;
-      } else if (this.castKind === 'mystique-chain-leap') {
-        // Horizontal forward acrobatic dive slightly elevated toward target, twisting to latch at the end
-        const diveEnv = smoothstep(0.0, 0.16, p) * (1 - smoothstep(0.68, 0.88, p));
-        const endTuck = smoothstep(0.66, 0.94, p) * (1 - smoothstep(0.94, 1.0, p));
-        pPosY = THREE.MathUtils.lerp(pPosY, 1.04, Math.max(diveEnv, endTuck));
-        pRotX = THREE.MathUtils.lerp(pRotX, -1.16, diveEnv);
-        chestX = THREE.MathUtils.lerp(chestX, -0.18, diveEnv);
-        headX = THREE.MathUtils.lerp(headX, 1.04, diveEnv);
-        uLegLX = THREE.MathUtils.lerp(uLegLX, -0.26, diveEnv);
-        lLegLX = THREE.MathUtils.lerp(lLegLX, -0.28, diveEnv);
-        uLegRX = THREE.MathUtils.lerp(uLegRX, 0.44, diveEnv);
-        lLegRX = THREE.MathUtils.lerp(lLegRX, -1.06, diveEnv);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.58, diveEnv);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.44, diveEnv);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.28, diveEnv);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.48, diveEnv);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.44, diveEnv);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.34, diveEnv);
-        if (endTuck > 0.01) {
-          pRotX = THREE.MathUtils.lerp(pRotX, -0.28, endTuck);
-          uLegLX = THREE.MathUtils.lerp(uLegLX, 0.62, endTuck);
-          lLegLX = THREE.MathUtils.lerp(lLegLX, -1.15, endTuck);
-          uLegRX = THREE.MathUtils.lerp(uLegRX, -0.28, endTuck);
-          lLegRX = THREE.MathUtils.lerp(lLegRX, -1.05, endTuck);
-          uArmLX = THREE.MathUtils.lerp(uArmLX, 1.25, endTuck);
-          uArmRX = THREE.MathUtils.lerp(uArmRX, 1.18, endTuck);
-        }
-      } else if (this.castKind === 'mystique-chain-kick') {
-        // Slower, athletic spinning acrobat push-kick launching the target away
-        const wind = smoothstep(0.0, 0.24, p) * (1 - smoothstep(0.24, 0.42, p));
-        const kick = smoothstep(0.2, 0.42, p) * (1 - smoothstep(0.68, 1.0, p));
-        const spinArc = smoothstep(0.04, 0.56, p) * Math.PI * 2;
-        pRotY += spinArc * 0.32;
-        pRotX = THREE.MathUtils.lerp(pRotX, -0.26 * kick, kick);
-        chestX = THREE.MathUtils.lerp(chestX, 0.34 * kick - 0.16 * wind, Math.max(wind, kick));
-        chestY += -0.38 * wind + 0.52 * kick;
-        headX = THREE.MathUtils.lerp(headX, -0.14 * kick, kick);
-        uLegRX = THREE.MathUtils.lerp(uLegRX, -0.46 * wind + 1.66 * kick, Math.max(wind, kick));
-        lLegRX = THREE.MathUtils.lerp(lLegRX, -1.24 * wind - 0.08 * kick, Math.max(wind, kick));
-        footRX = THREE.MathUtils.lerp(footRX, 0.3 * kick, kick);
-        uLegLX = THREE.MathUtils.lerp(uLegLX, -0.3, kick);
-        lLegLX = THREE.MathUtils.lerp(lLegLX, -0.42, kick);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.76, kick);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.68, kick);
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.38, kick);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.58, kick);
-      } else if (this.castKind === 'widow-grapple-cast') {
-        const snap = smoothstep(0.0, 0.26, p) * (1 - smoothstep(0.65, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.65, snap);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.04, snap);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.08, snap);
-        chestY += 0.22 * snap;
-        chestX -= 0.14 * snap;
-      } else if (this.castKind === 'widow-taser-fire') {
-        const snap = smoothstep(0.0, 0.22, p) * (1 - smoothstep(0.45, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 1.78, snap);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.04, snap);
-        chestY += 0.24 * snap;
-        chestX += 0.1 * snap;
-      } else if (this.castKind === 'widow-punch-1') {
-        // Animation 1: Crisp Left Jab + Guarded Right Fist
-        const wind = smoothstep(0.0, 0.2, p) * (1 - smoothstep(0.2, 0.36, p));
-        const snap = smoothstep(0.16, 0.42, p) * (1 - smoothstep(0.58, 1.0, p));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.32 * wind + 1.62 * snap, Math.max(wind, snap));
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.08, snap);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 0.9 * wind + 0.08 * snap, Math.max(wind, snap));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, 0.72, snap);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.95, snap);
-        chestY -= 0.42 * snap;
-        chestX -= 0.22 * snap;
-        uLegLX = THREE.MathUtils.lerp(uLegLX, 0.32 * snap, snap);
-        uLegRX = THREE.MathUtils.lerp(uLegRX, -0.36 * snap, snap);
-      } else if (this.castKind === 'widow-punch-2') {
-        // Animation 2: Distinct Right Cross/Hook + Counter Torso Twist
-        const wind = smoothstep(0.0, 0.2, p) * (1 - smoothstep(0.2, 0.36, p));
-        const snap = smoothstep(0.16, 0.42, p) * (1 - smoothstep(0.58, 1.0, p));
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.38 * wind + 1.66 * snap, Math.max(wind, snap));
-        uArmRY = THREE.MathUtils.lerp(uArmRY, -0.35 * snap, snap);
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.14, snap);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.85 * wind + 0.14 * snap, Math.max(wind, snap));
-        uArmLX = THREE.MathUtils.lerp(uArmLX, 0.65, snap);
-        lArmLX = THREE.MathUtils.lerp(lArmLX, 1.0, snap);
-        chestY += 0.48 * snap;
-        chestX -= 0.24 * snap;
-        uLegRX = THREE.MathUtils.lerp(uLegRX, 0.34 * snap, snap);
-        uLegLX = THREE.MathUtils.lerp(uLegLX, -0.34 * snap, snap);
-      } else if (this.castKind === 'widow-punch-3') {
-        // Finisher: Explosive Spinning Lunging Strike (knockback + ragdoll)
-        const wind = smoothstep(0.0, 0.24, p) * (1 - smoothstep(0.24, 0.4, p));
-        const strike = smoothstep(0.2, 0.48, p) * (1 - smoothstep(0.68, 1.0, p));
-        const spinArc = smoothstep(0.06, 0.56, p) * Math.PI * 2;
-        pRotY += spinArc * 0.42;
-        uArmRX = THREE.MathUtils.lerp(uArmRX, -0.55 * wind + 1.72 * strike, Math.max(wind, strike));
-        uArmRZ = THREE.MathUtils.lerp(uArmRZ, 0.08, strike);
-        lArmRX = THREE.MathUtils.lerp(lArmRX, 0.06, strike);
-        uArmLX = THREE.MathUtils.lerp(uArmLX, -0.45 * strike, strike);
-        uArmLZ = THREE.MathUtils.lerp(uArmLZ, -0.48 * strike, strike);
-        chestY += 0.55 * strike;
-        chestX -= 0.34 * strike;
-        uLegRX = THREE.MathUtils.lerp(uLegRX, 0.46 * strike, strike);
-        lLegRX = THREE.MathUtils.lerp(lLegRX, -0.52 * strike, strike);
-        uLegLX = THREE.MathUtils.lerp(uLegLX, -0.42 * strike, strike);
+        const cf = smoothstep(0, 1, this.castBlendElapsed / Math.max(this.castBlendDuration, 0.01));
+        lerpJointPose(inPose, outPose, inPose, cf);
       }
+
+      pPosX = inPose.pPosX;
+      pPosY = inPose.pPosY;
+      pRotX = inPose.pRotX;
+      pRotY = inPose.pRotY;
+      pRotZ = inPose.pRotZ;
+      waistY = inPose.waistY;
+      chestX = inPose.chestX;
+      chestY = inPose.chestY;
+      chestZ = inPose.chestZ;
+      headX = inPose.headX;
+      headY = inPose.headY;
+      headZ = inPose.headZ;
+      uLegLX = inPose.uLegLX;
+      uLegLY = inPose.uLegLY;
+      uLegLZ = inPose.uLegLZ;
+      lLegLX = inPose.lLegLX;
+      lLegLZ = inPose.lLegLZ;
+      footLX = inPose.footLX;
+      uLegRX = inPose.uLegRX;
+      uLegRY = inPose.uLegRY;
+      uLegRZ = inPose.uLegRZ;
+      lLegRX = inPose.lLegRX;
+      lLegRZ = inPose.lLegRZ;
+      footRX = inPose.footRX;
+      uArmLX = inPose.uArmLX;
+      uArmLY = inPose.uArmLY;
+      uArmLZ = inPose.uArmLZ;
+      lArmLX = inPose.lArmLX;
+      leftHandRotX = inPose.leftHandRotX;
+      leftHandRotZ = inPose.leftHandRotZ;
+      uArmRX = inPose.uArmRX;
+      uArmRY = inPose.uArmRY;
+      uArmRZ = inPose.uArmRZ;
+      lArmRX = inPose.lArmRX;
+      rightHandRotX = inPose.rightHandRotX;
+      rightHandRotZ = inPose.rightHandRotZ;
     }
 
     // 8c. Pain Infliction Channeling Pose
@@ -3301,44 +3016,145 @@ export class CharacterAnimator {
       chestY += 0.12 * ab;
     }
 
-    // 9. Additive Directional Hit Reaction (NPC combat feedback)
+    // 9. Additive Directional Hit Reaction (organic target/NPC recoil with knee buckle & whip recovery)
     if (this.hitTimer > 0) {
       const t = this.hitTimer / this.hitDuration;
-      const flinch = Math.sin(t * Math.PI) * t;
-      chestX += this.hitLocalFwd * 0.48 * flinch;
-      chestZ += -this.hitLocalRight * 0.42 * flinch;
-      headX += -this.hitLocalFwd * 0.35 * flinch;
-      headZ += this.hitLocalRight * 0.28 * flinch;
-      uArmLX += 0.45 * flinch;
-      uArmRX += 0.45 * flinch;
-      uArmLZ -= 0.36 * flinch;
-      uArmRZ += 0.36 * flinch;
+      const snap = Math.sin(Math.pow(t, 0.72) * Math.PI);
+      const whip = snap * (0.65 + 0.35 * t);
+      pPosY -= 0.055 * whip;
+      chestX += this.hitLocalFwd * 0.56 * whip;
+      chestY += -this.hitLocalRight * 0.34 * whip;
+      chestZ += -this.hitLocalRight * 0.44 * whip;
+      waistY += this.hitLocalRight * 0.18 * whip;
+      headX += -this.hitLocalFwd * 0.42 * snap;
+      headZ += this.hitLocalRight * 0.34 * snap;
+      lLegLX -= 0.26 * whip;
+      lLegRX -= 0.22 * whip;
+      uLegLX += 0.14 * whip;
+      uLegRX += 0.1 * whip;
+      uArmLX += 0.52 * whip;
+      uArmRX += 0.52 * whip;
+      uArmLZ -= 0.4 * whip;
+      uArmRZ += 0.4 * whip;
+      lArmLX += 0.24 * whip;
+      lArmRX += 0.24 * whip;
+    }
+
+    // 10. Smooth final articulated joint pose across abrupt transitions
+    const sp = this.smoothPose;
+    const isMultiTurnFlip =
+      this.widowGasFlipBlend > 0.05 || this.mystiqueSpinBlend > 0.05;
+    if (!this.smoothPoseInitialized) {
+      this.smoothPoseInitialized = true;
+      sp.pPosX = pPosX;
+      sp.pPosY = pPosY;
+      sp.pRotX = pRotX;
+      sp.pRotY = pRotY;
+      sp.pRotZ = pRotZ;
+      sp.waistY = waistY;
+      sp.chestX = chestX;
+      sp.chestY = chestY;
+      sp.chestZ = chestZ;
+      sp.headX = headX;
+      sp.headY = headY;
+      sp.headZ = headZ;
+      sp.uLegLX = uLegLX;
+      sp.uLegLY = uLegLY;
+      sp.uLegLZ = uLegLZ;
+      sp.lLegLX = lLegLX;
+      sp.lLegLZ = lLegLZ;
+      sp.footLX = footLX;
+      sp.uLegRX = uLegRX;
+      sp.uLegRY = uLegRY;
+      sp.uLegRZ = uLegRZ;
+      sp.lLegRX = lLegRX;
+      sp.lLegRZ = lLegRZ;
+      sp.footRX = footRX;
+      sp.uArmLX = uArmLX;
+      sp.uArmLY = uArmLY;
+      sp.uArmLZ = uArmLZ;
+      sp.lArmLX = lArmLX;
+      sp.leftHandRotX = leftHandRotX;
+      sp.leftHandRotZ = leftHandRotZ;
+      sp.uArmRX = uArmRX;
+      sp.uArmRY = uArmRY;
+      sp.uArmRZ = uArmRZ;
+      sp.lArmRX = lArmRX;
+      sp.rightHandRotX = rightHandRotX;
+      sp.rightHandRotZ = rightHandRotZ;
+    } else {
+      const kCore = 24;
+      const kLimb = 24;
+      sp.pPosX = THREE.MathUtils.damp(sp.pPosX, pPosX, kCore, safeDt);
+      sp.pPosY = THREE.MathUtils.damp(sp.pPosY, pPosY, kCore, safeDt);
+      sp.pRotX = isMultiTurnFlip
+        ? THREE.MathUtils.damp(sp.pRotX, pRotX, 32, safeDt)
+        : dampAngle(sp.pRotX, pRotX, kCore, safeDt);
+      sp.pRotY = isMultiTurnFlip
+        ? THREE.MathUtils.damp(sp.pRotY, pRotY, 32, safeDt)
+        : dampAngle(sp.pRotY, pRotY, kCore, safeDt);
+      sp.pRotZ = THREE.MathUtils.damp(sp.pRotZ, pRotZ, kCore, safeDt);
+      sp.waistY = THREE.MathUtils.damp(sp.waistY, waistY, kCore, safeDt);
+      sp.chestX = THREE.MathUtils.damp(sp.chestX, chestX, kCore, safeDt);
+      sp.chestY = THREE.MathUtils.damp(sp.chestY, chestY, kCore, safeDt);
+      sp.chestZ = THREE.MathUtils.damp(sp.chestZ, chestZ, kCore, safeDt);
+      sp.headX = THREE.MathUtils.damp(sp.headX, headX, kLimb, safeDt);
+      sp.headY = THREE.MathUtils.damp(sp.headY, headY, kLimb, safeDt);
+      sp.headZ = THREE.MathUtils.damp(sp.headZ, headZ, kLimb, safeDt);
+
+      sp.uLegLX = THREE.MathUtils.damp(sp.uLegLX, uLegLX, kLimb, safeDt);
+      sp.uLegLY = THREE.MathUtils.damp(sp.uLegLY, uLegLY, kLimb, safeDt);
+      sp.uLegLZ = THREE.MathUtils.damp(sp.uLegLZ, uLegLZ, kLimb, safeDt);
+      sp.lLegLX = THREE.MathUtils.damp(sp.lLegLX, lLegLX, kLimb, safeDt);
+      sp.lLegLZ = THREE.MathUtils.damp(sp.lLegLZ, lLegLZ, kLimb, safeDt);
+      sp.footLX = THREE.MathUtils.damp(sp.footLX, footLX, kLimb, safeDt);
+
+      sp.uLegRX = THREE.MathUtils.damp(sp.uLegRX, uLegRX, kLimb, safeDt);
+      sp.uLegRY = THREE.MathUtils.damp(sp.uLegRY, uLegRY, kLimb, safeDt);
+      sp.uLegRZ = THREE.MathUtils.damp(sp.uLegRZ, uLegRZ, kLimb, safeDt);
+      sp.lLegRX = THREE.MathUtils.damp(sp.lLegRX, lLegRX, kLimb, safeDt);
+      sp.lLegRZ = THREE.MathUtils.damp(sp.lLegRZ, lLegRZ, kLimb, safeDt);
+      sp.footRX = THREE.MathUtils.damp(sp.footRX, footRX, kLimb, safeDt);
+
+      sp.uArmLX = THREE.MathUtils.damp(sp.uArmLX, uArmLX, kLimb, safeDt);
+      sp.uArmLY = THREE.MathUtils.damp(sp.uArmLY, uArmLY, kLimb, safeDt);
+      sp.uArmLZ = THREE.MathUtils.damp(sp.uArmLZ, uArmLZ, kLimb, safeDt);
+      sp.lArmLX = THREE.MathUtils.damp(sp.lArmLX, lArmLX, kLimb, safeDt);
+      sp.leftHandRotX = THREE.MathUtils.damp(sp.leftHandRotX, leftHandRotX, kLimb, safeDt);
+      sp.leftHandRotZ = THREE.MathUtils.damp(sp.leftHandRotZ, leftHandRotZ, kLimb, safeDt);
+
+      sp.uArmRX = THREE.MathUtils.damp(sp.uArmRX, uArmRX, kLimb, safeDt);
+      sp.uArmRY = THREE.MathUtils.damp(sp.uArmRY, uArmRY, kLimb, safeDt);
+      sp.uArmRZ = THREE.MathUtils.damp(sp.uArmRZ, uArmRZ, kLimb, safeDt);
+      sp.lArmRX = THREE.MathUtils.damp(sp.lArmRX, lArmRX, kLimb, safeDt);
+      sp.rightHandRotX = THREE.MathUtils.damp(sp.rightHandRotX, rightHandRotX, kLimb, safeDt);
+      sp.rightHandRotZ = THREE.MathUtils.damp(sp.rightHandRotZ, rightHandRotZ, kLimb, safeDt);
     }
 
     // Apply all joint rotations & pivots
-    rig.pelvis.position.set(pPosX, pPosY, 0);
-    rig.pelvis.rotation.set(pRotX, pRotY, pRotZ);
-    rig.waist.rotation.set(0, waistY, 0);
-    rig.chest.rotation.set(chestX, chestY, chestZ);
-    rig.head.rotation.set(headX, headY, headZ);
+    rig.pelvis.position.set(sp.pPosX, sp.pPosY, 0);
+    rig.pelvis.rotation.set(sp.pRotX, sp.pRotY, sp.pRotZ);
+    rig.waist.rotation.set(0, sp.waistY, 0);
+    rig.chest.rotation.set(sp.chestX, sp.chestY, sp.chestZ);
+    rig.head.rotation.set(sp.headX, sp.headY, sp.headZ);
 
-    rig.leftUpperLeg.rotation.set(uLegLX, uLegLY, uLegLZ);
-    rig.leftLowerLeg.rotation.set(lLegLX, 0, lLegLZ);
-    rig.leftFoot.rotation.set(footLX, 0, 0);
+    rig.leftUpperLeg.rotation.set(sp.uLegLX, sp.uLegLY, sp.uLegLZ);
+    rig.leftLowerLeg.rotation.set(sp.lLegLX, 0, sp.lLegLZ);
+    rig.leftFoot.rotation.set(sp.footLX, 0, 0);
 
-    rig.rightUpperLeg.rotation.set(uLegRX, uLegRY, uLegRZ);
-    rig.rightLowerLeg.rotation.set(lLegRX, 0, lLegRZ);
-    rig.rightFoot.rotation.set(footRX, 0, 0);
+    rig.rightUpperLeg.rotation.set(sp.uLegRX, sp.uLegRY, sp.uLegRZ);
+    rig.rightLowerLeg.rotation.set(sp.lLegRX, 0, sp.lLegRZ);
+    rig.rightFoot.rotation.set(sp.footRX, 0, 0);
 
-    rig.leftUpperArm.rotation.set(uArmLX, uArmLY, uArmLZ);
-    rig.leftLowerArm.rotation.set(lArmLX, 0, 0);
-    rig.leftHand.rotation.set(leftHandRotX, 0, leftHandRotZ);
+    rig.leftUpperArm.rotation.set(sp.uArmLX, sp.uArmLY, sp.uArmLZ);
+    rig.leftLowerArm.rotation.set(sp.lArmLX, 0, 0);
+    rig.leftHand.rotation.set(sp.leftHandRotX, 0, sp.leftHandRotZ);
 
-    rig.rightUpperArm.rotation.set(uArmRX, uArmRY, uArmRZ);
-    rig.rightLowerArm.rotation.set(lArmRX, 0, 0);
-    rig.rightHand.rotation.set(rightHandRotX, 0, rightHandRotZ);
+    rig.rightUpperArm.rotation.set(sp.uArmRX, sp.uArmRY, sp.uArmRZ);
+    rig.rightLowerArm.rotation.set(sp.lArmRX, 0, 0);
+    rig.rightHand.rotation.set(sp.rightHandRotX, 0, sp.rightHandRotZ);
 
-    // Billowing Cape & Doctor Strange Cloak of Levitation (strictly negative X = flows backward +Z, never forward)
+    // Billowing Cape & Doctor Strange Cloak of Levitation (strictly negative X = flows backward +Z, smoothed)
     if (rig.capePivot) {
       const turnVel = THREE.MathUtils.clamp(state.turnVelocity ?? 0, -4.5, 4.5);
       const turnMag = Math.min(Math.abs(turnVel) * 0.08, 0.26);
@@ -3355,26 +3171,35 @@ export class CharacterAnimator {
         this.flyBlend * (isStrangeCloak ? 0.34 : 0.26) +
         cloakExtra;
 
-      const torsoPitch = pRotX + chestX;
+      const torsoPitch = sp.pRotX + sp.chestX;
       const rawCapeX =
         -(baseBackFlow + Math.max(0, torsoPitch) * 0.85) + backwardWave;
-      const capePitch = Math.min(-0.14, rawCapeX, -0.15 - torsoPitch);
-      const capeRoll = THREE.MathUtils.clamp(
+      const targetCapePitch = Math.min(-0.14, rawCapeX, -0.15 - torsoPitch);
+      const targetCapeRoll = THREE.MathUtils.clamp(
         -this.smoothRight * (isStrangeCloak ? 0.2 : 0.13) -
           turnVel * 0.065 +
           Math.cos(this.idleTime * 2.1) * 0.03,
         -0.32,
         0.32,
       );
-      const capeYaw = THREE.MathUtils.clamp(
+      const targetCapeYaw = THREE.MathUtils.clamp(
         -turnVel * 0.055 - this.smoothRight * 0.08,
         -0.24,
         0.24,
       );
-      rig.capePivot.rotation.set(capePitch, capeYaw, capeRoll);
+      if (!this.capeSmoothed) {
+        this.smoothCapeX = targetCapePitch;
+        this.smoothCapeY = targetCapeYaw;
+        this.smoothCapeZ = targetCapeRoll;
+      } else {
+        this.smoothCapeX = THREE.MathUtils.damp(this.smoothCapeX, targetCapePitch, 14, safeDt);
+        this.smoothCapeY = THREE.MathUtils.damp(this.smoothCapeY, targetCapeYaw, 14, safeDt);
+        this.smoothCapeZ = THREE.MathUtils.damp(this.smoothCapeZ, targetCapeRoll, 14, safeDt);
+      }
+      rig.capePivot.rotation.set(this.smoothCapeX, this.smoothCapeY, this.smoothCapeZ);
 
       if (rig.capeLowerPivot) {
-        const lowerTrailingX = Math.min(
+        const targetLowerX = Math.min(
           -0.06,
           -(
             0.07 +
@@ -3384,21 +3209,28 @@ export class CharacterAnimator {
               (0.03 + 0.04 * moveActive + 0.04 * this.flyBlend)
           ),
         );
-        const lowerRollLag = THREE.MathUtils.clamp(
+        const targetLowerZ = THREE.MathUtils.clamp(
           -turnVel * 0.045 -
             this.smoothRight * 0.07 +
             Math.sin(this.idleTime * 2.4 - 0.9) * 0.025,
           -0.22,
           0.22,
         );
-        rig.capeLowerPivot.rotation.set(lowerTrailingX, 0, lowerRollLag);
+        if (!this.capeSmoothed) {
+          this.smoothCapeLowerX = targetLowerX;
+          this.smoothCapeLowerZ = targetLowerZ;
+        } else {
+          this.smoothCapeLowerX = THREE.MathUtils.damp(this.smoothCapeLowerX, targetLowerX, 13, safeDt);
+          this.smoothCapeLowerZ = THREE.MathUtils.damp(this.smoothCapeLowerZ, targetLowerZ, 13, safeDt);
+        }
+        rig.capeLowerPivot.rotation.set(this.smoothCapeLowerX, 0, this.smoothCapeLowerZ);
       }
     }
 
     if (rig.hairBackPivot) {
       const turnVel = THREE.MathUtils.clamp(state.turnVelocity ?? 0, -4.5, 4.5);
-      const headBackPitch = Math.max(0, pRotX + chestX + headX);
-      const hairPitch = Math.min(
+      const headBackPitch = Math.max(0, sp.pRotX + sp.chestX + sp.headX);
+      const targetHairX = Math.min(
         -0.08,
         -(
           0.08 +
@@ -3408,14 +3240,21 @@ export class CharacterAnimator {
         ) +
           Math.sin(this.idleTime * 2.5 - 0.6) * 0.03,
       );
-      const hairRoll = THREE.MathUtils.clamp(
+      const targetHairZ = THREE.MathUtils.clamp(
         -this.smoothRight * 0.08 -
           turnVel * 0.03 +
           Math.sin(this.idleTime * 1.9) * 0.025,
         -0.24,
         0.24,
       );
-      rig.hairBackPivot.rotation.set(hairPitch, 0, hairRoll);
+      if (!this.capeSmoothed) {
+        this.smoothHairX = targetHairX;
+        this.smoothHairZ = targetHairZ;
+      } else {
+        this.smoothHairX = THREE.MathUtils.damp(this.smoothHairX, targetHairX, 15, safeDt);
+        this.smoothHairZ = THREE.MathUtils.damp(this.smoothHairZ, targetHairZ, 15, safeDt);
+      }
+      rig.hairBackPivot.rotation.set(this.smoothHairX, 0, this.smoothHairZ);
     }
 
     if (rig.zombieHairGroup) {
@@ -3489,26 +3328,36 @@ export class CharacterAnimator {
         this.smoothSpeed * 0.16 +
         this.flyBlend * 0.18 +
         Math.cos(this.idleTime * 2.4) * 0.045;
-      rig.sashPivot.rotation.set(sashLift, 0, -sashSwing);
+      if (!this.capeSmoothed) {
+        this.smoothSashX = sashLift;
+        this.smoothSashZ = -sashSwing;
+      } else {
+        this.smoothSashX = THREE.MathUtils.damp(this.smoothSashX, sashLift, 14, safeDt);
+        this.smoothSashZ = THREE.MathUtils.damp(this.smoothSashZ, -sashSwing, 14, safeDt);
+      }
+      rig.sashPivot.rotation.set(this.smoothSashX, 0, this.smoothSashZ);
     }
+    this.capeSmoothed = true;
 
     if (this.mystiqueSpinBlend > 0.05) {
       const spinU = THREE.MathUtils.clamp(this.mystiqueSpinTime / 2.0, 0, 1);
       const spinTurn = Math.PI * 8 * smoothstep(0.14, 0.88, spinU);
-      rig.bodyPivot.rotation.set(0, spinTurn, 0);
+      this.smoothSpinX = 0;
+      this.smoothSpinY = spinTurn;
     } else if (this.spinningLeapActive) {
-      rig.bodyPivot.rotation.set(
-        -this.spinningLeapTime * 10.5,
-        this.spinningLeapTime * 7.5,
-        0,
-      );
+      this.smoothSpinX = -this.spinningLeapTime * 10.5;
+      this.smoothSpinY = this.spinningLeapTime * 7.5;
     } else if (this.spinDuration > 0) {
-      const sp = THREE.MathUtils.clamp(this.spinElapsed / this.spinDuration, 0, 1);
-      const eased = 1 - Math.pow(1 - sp, 2.4);
-      rig.bodyPivot.rotation.set(0, eased * Math.PI * 2, 0);
+      const spVal = THREE.MathUtils.clamp(this.spinElapsed / this.spinDuration, 0, 1);
+      const eased = 1 - Math.pow(1 - spVal, 2.4);
+      this.smoothSpinX = 0;
+      this.smoothSpinY = eased * Math.PI * 2;
     } else {
-      rig.bodyPivot.rotation.set(0, 0, 0);
+      // Unwind remainder smoothly back to 0 without snapping on spin termination
+      this.smoothSpinX = dampAngle(wrapAngle(this.smoothSpinX), 0, 18, safeDt);
+      this.smoothSpinY = dampAngle(wrapAngle(this.smoothSpinY), 0, 18, safeDt);
     }
+    rig.bodyPivot.rotation.set(this.smoothSpinX, this.smoothSpinY, 0);
 
     const sy = 1 + this.squashValue * (1 - this.flyBlend);
     const sxz = 1 / Math.sqrt(Math.max(0.75, sy));
@@ -3533,6 +3382,725 @@ export class CharacterAnimator {
     } else if (this.surferBoardProgress > 0) {
       this.surferBoardProgress = 0;
       rig.setSurferBoardProgress(0, 0, 0);
+    }
+  }
+
+  private applyCastOverlay(
+    kind: CastKind,
+    elapsed: number,
+    duration: number,
+    jp: JointPose,
+  ): void {
+    const p = THREE.MathUtils.clamp(elapsed / Math.max(duration, 0.01), 0, 1);
+    // Universal gentle ramp-in / ramp-out envelope prevents frame-0 or end-frame pops
+    const env = smoothstep(0, 0.12, p) * (1 - smoothstep(0.84, 1, p));
+
+    switch (kind) {
+      case 'bolt-left':
+      case 'bolt-right': {
+        const isRight = kind === 'bolt-right';
+        const s = isRight ? 1 : -1;
+        const thrust = smoothstep(0.05, 0.28, p) * (1 - smoothstep(0.62, 1, p));
+        const recoil = smoothstep(0.18, 0.42, p) * (1 - smoothstep(0.75, 1, p));
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, -0.34 * s, thrust);
+        jp.chestX -= 0.08 * thrust;
+        jp.headY = THREE.MathUtils.lerp(jp.headY, 0.22 * s, thrust);
+        if (isRight) {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.56 + 0.14 * recoil, thrust);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.14, thrust);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.14, thrust);
+          jp.rightHandRotX = THREE.MathUtils.lerp(jp.rightHandRotX, -0.45, thrust);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.42, thrust * 0.7);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.72, thrust * 0.7);
+        } else {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.56 + 0.14 * recoil, thrust);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.14, thrust);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.14, thrust);
+          jp.leftHandRotX = THREE.MathUtils.lerp(jp.leftHandRotX, -0.45, thrust);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.42, thrust * 0.7);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.72, thrust * 0.7);
+        }
+        break;
+      }
+
+      case 'agatha-bolt-right':
+      case 'agatha-bolt-left': {
+        const isRight = kind === 'agatha-bolt-right';
+        const s = isRight ? 1 : -1;
+        const arc = smoothstep(0, 0.24, p) * (1 - smoothstep(0.68, 1, p));
+        const wristFlick = smoothstep(0.16, 0.42, p) * (1 - smoothstep(0.75, 1, p));
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, -0.38 * s, arc);
+        jp.chestZ = THREE.MathUtils.lerp(jp.chestZ, 0.08 * s, arc);
+        jp.headY = THREE.MathUtils.lerp(jp.headY, 0.24 * s, arc);
+        if (isRight) {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.48, arc);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.26, arc);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.22 - 0.12 * wristFlick, arc);
+          jp.rightHandRotX = THREE.MathUtils.lerp(jp.rightHandRotX, -0.62, wristFlick);
+          jp.rightHandRotZ = THREE.MathUtils.lerp(jp.rightHandRotZ, 0.24, wristFlick);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.56, arc * 0.75);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.34, arc * 0.75);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.92, arc * 0.75);
+        } else {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.48, arc);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.26, arc);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.22 - 0.12 * wristFlick, arc);
+          jp.leftHandRotX = THREE.MathUtils.lerp(jp.leftHandRotX, -0.62, wristFlick);
+          jp.leftHandRotZ = THREE.MathUtils.lerp(jp.leftHandRotZ, -0.24, wristFlick);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.56, arc * 0.75);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.34, arc * 0.75);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.92, arc * 0.75);
+        }
+        break;
+      }
+
+      case 'supreme-beam-bolt':
+      case 'vision-bolt':
+      case 'vision-bolt-small': {
+        const heavy = kind !== 'vision-bolt-small';
+        const fire = smoothstep(0.06, 0.26, p) * (1 - smoothstep(0.72, 1, p));
+        if (kind === 'supreme-beam-bolt') {
+          jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.14, fire);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.56, fire);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.56, fire);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.14, fire);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.14, fire);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.16, fire);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.16, fire);
+          jp.leftHandRotX = THREE.MathUtils.lerp(jp.leftHandRotX, -0.5, fire);
+          jp.rightHandRotX = THREE.MathUtils.lerp(jp.rightHandRotX, -0.5, fire);
+        } else {
+          // Mind Stone forehead beam: steady, poised hover/stance
+          jp.chestX = THREE.MathUtils.lerp(jp.chestX, heavy ? 0.1 : 0.05, fire);
+          jp.headX = THREE.MathUtils.lerp(jp.headX, heavy ? -0.1 : -0.05, fire);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.24, fire);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.24, fire);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, heavy ? -0.44 : -0.26, fire);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, heavy ? 0.44 : 0.26, fire);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.32, fire);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.32, fire);
+        }
+        break;
+      }
+
+      case 'teleport': {
+        const tuck = smoothstep(0, 0.35, p) * (1 - smoothstep(0.65, 1, p));
+        jp.pPosY += 0.12 * tuck;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.24, tuck);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.95, tuck);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.95, tuck);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.38, tuck);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.38, tuck);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.92, tuck);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.92, tuck);
+        break;
+      }
+
+      case 'implosion': {
+        const mix = smoothstep(0.36, 0.56, p);
+        const targetArmX = THREE.MathUtils.lerp(1.42, 0.72, mix);
+        const targetArmZ = THREE.MathUtils.lerp(-0.08, -0.96, mix);
+        const targetElbow = THREE.MathUtils.lerp(0.95, 0.14, mix);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(-0.22, 0.18, mix), env);
+        jp.headX = THREE.MathUtils.lerp(jp.headX, THREE.MathUtils.lerp(-0.08, 0.16, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, targetArmX, env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, targetArmX, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, targetArmZ, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, -targetArmZ, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, targetElbow, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, targetElbow, env);
+        break;
+      }
+
+      case 'revive': {
+        // Phase-blended charge -> outward burst without double-overwriting elbows
+        const mix = smoothstep(0.42, 0.62, p);
+        const targetArmX = THREE.MathUtils.lerp(1.88, 1.38, mix);
+        const targetArmZ = THREE.MathUtils.lerp(0.22, -0.92, mix);
+        const targetElbow = THREE.MathUtils.lerp(0.95, 0.16, mix);
+        jp.pPosY += 0.16 * env;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(-0.14, 0.24, mix), env);
+        jp.headX = THREE.MathUtils.lerp(jp.headX, THREE.MathUtils.lerp(-0.12, 0.28, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, targetArmX, env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, targetArmX, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, targetArmZ, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, -targetArmZ, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, targetElbow, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, targetElbow, env);
+        break;
+      }
+
+      case 'mental-focus':
+      case 'diamond-cast': {
+        const focus = smoothstep(0, 0.22, p) * (1 - smoothstep(0.74, 1, p));
+        if (kind === 'mental-focus') {
+          jp.headX = THREE.MathUtils.lerp(jp.headX, -0.06, focus);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.92, focus);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.22, focus);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 1.85, focus);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.92, focus);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.32, focus);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.32, focus);
+        } else {
+          jp.chestX = THREE.MathUtils.lerp(jp.chestX, 0.14, focus);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.95, focus);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.95, focus);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.68, focus);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.68, focus);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.42, focus);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.42, focus);
+        }
+        break;
+      }
+
+      case 'crown-transform':
+      case 'zombie-stone-explosion': {
+        const mix = smoothstep(0.45, 0.68, p);
+        const armX = THREE.MathUtils.lerp(1.48, 1.92, mix);
+        const armZ = THREE.MathUtils.lerp(0.18, -0.82, mix);
+        const elbow = THREE.MathUtils.lerp(0.85, 0.18, mix);
+        jp.pPosY += 0.22 * env;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(-0.18, 0.26, mix), env);
+        jp.headX = THREE.MathUtils.lerp(jp.headX, THREE.MathUtils.lerp(-0.14, 0.34, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, armZ, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, -armZ, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, elbow, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, elbow, env);
+        break;
+      }
+
+      case 'sword-summon-open': {
+        const spread = smoothstep(0.08, 0.38, p) * (1 - smoothstep(0.75, 1, p));
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, 0.14, spread);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.72, spread);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.72, spread);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.88, spread);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.88, spread);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.25, spread);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.25, spread);
+        break;
+      }
+
+      case 'sword-throw-right':
+      case 'sword-throw-left':
+      case 'sword-throw': {
+        const isLeft = kind === 'sword-throw-left';
+        const s = isLeft ? -1 : 1;
+        const mix = smoothstep(0.28, 0.56, p);
+        const armX = THREE.MathUtils.lerp(2.42, 1.08, mix);
+        const elbow = THREE.MathUtils.lerp(0.65, 0.14, mix);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.45, -0.55, mix) * s, env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.12, -0.22, mix), env);
+        if (isLeft) {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.22, env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, elbow, env);
+        } else {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.22, env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, elbow, env);
+        }
+        break;
+      }
+
+      case 'sword-slash-right':
+      case 'sword-slash-left': {
+        const isLeft = kind === 'sword-slash-left';
+        const s = isLeft ? -1 : 1;
+        const mix = smoothstep(0.22, 0.55, p);
+        const armX = THREE.MathUtils.lerp(2.15, 0.82, mix);
+        const armZ = THREE.MathUtils.lerp(0.68, -0.42, mix) * s;
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.42, -0.58, mix) * s, env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.08, -0.2, mix), env);
+        if (isLeft) {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, armZ, env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.22, env);
+        } else {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, armZ, env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.22, env);
+        }
+        break;
+      }
+
+      case 'sword-slash-dual': {
+        const mix = smoothstep(0.22, 0.56, p);
+        const armX = THREE.MathUtils.lerp(2.05, 0.92, mix);
+        const armZ = THREE.MathUtils.lerp(-0.72, 0.28, mix);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.12, -0.26, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, armZ, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, -armZ, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.22, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.22, env);
+        break;
+      }
+
+      case 'green-charge-slam': {
+        // Raise right fist overhead, then drive chest & fist downward into floor impact
+        const mix = smoothstep(0.42, 0.58, p);
+        const slamImpact = smoothstep(0.48, 0.62, p) * (1 - smoothstep(0.84, 1, p));
+        jp.pPosY -= slamImpact * 0.16;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.18, -0.36, mix), env);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.24, -0.34, mix), env);
+        jp.headX = THREE.MathUtils.lerp(jp.headX, THREE.MathUtils.lerp(0.14, -0.18, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(2.58, 0.62, mix), env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, THREE.MathUtils.lerp(0.26, 0.14, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, THREE.MathUtils.lerp(0.64, 0.18, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.45, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.52, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.65, env);
+        jp.uLegLX = THREE.MathUtils.lerp(jp.uLegLX, 0.52, slamImpact);
+        jp.lLegLX = THREE.MathUtils.lerp(jp.lLegLX, -0.78, slamImpact);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, -0.28, slamImpact);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.45, slamImpact);
+        break;
+      }
+
+      case 'hero-landing': {
+        const drop = (1 - smoothstep(0.18, 0.96, p)) * smoothstep(0, 0.08, p);
+        const riseHead = smoothstep(0.28, 0.72, p) * (1 - smoothstep(0.88, 1, p));
+        jp.pPosY -= 0.34 * drop;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.42 + 0.18 * riseHead, drop);
+        jp.headX = THREE.MathUtils.lerp(jp.headX, -0.14 + 0.28 * riseHead, drop);
+        jp.uLegLX = THREE.MathUtils.lerp(jp.uLegLX, 0.92, drop);
+        jp.lLegLX = THREE.MathUtils.lerp(jp.lLegLX, -1.32, drop);
+        jp.footLX = THREE.MathUtils.lerp(jp.footLX, 0.24, drop);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, -0.46, drop);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.98, drop);
+        jp.footRX = THREE.MathUtils.lerp(jp.footRX, -0.28, drop);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.38, drop);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.14, drop);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, -0.52, drop);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.48, drop);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.42, drop);
+        break;
+      }
+
+      case 'npc-pistol-shoot':
+      case 'mystique-gun-shoot': {
+        const kick = smoothstep(0, 0.14, p) * (1 - smoothstep(0.26, 0.96, p));
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.54 + 0.28 * kick, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.05, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.08 + 0.22 * kick, env);
+        jp.rightHandRotX = THREE.MathUtils.lerp(jp.rightHandRotX, 0.28 * kick, env);
+        jp.chestX += 0.08 * kick;
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, 0.12, env);
+        break;
+      }
+
+      case 'npc-punch-left':
+      case 'npc-punch-right': {
+        const isRight = kind === 'npc-punch-right';
+        const s = isRight ? 1 : -1;
+        const mix = smoothstep(0.18, 0.44, p);
+        const armX = THREE.MathUtils.lerp(0.62, 1.62, mix);
+        const elbow = THREE.MathUtils.lerp(1.22, 0.12, mix);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.32, -0.48, mix) * s, env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.06, -0.18, mix), env);
+        if (isRight) {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, elbow, env);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.72, env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 1.25, env);
+        } else {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, elbow, env);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.72, env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 1.25, env);
+        }
+        break;
+      }
+
+      case 'magneto-throw-right':
+      case 'magneto-throw-left': {
+        const isRight = kind === 'magneto-throw-right';
+        const s = isRight ? 1 : -1;
+        const mix = smoothstep(0.25, 0.54, p);
+        const armX = THREE.MathUtils.lerp(1.25, 1.62, mix);
+        const elbow = THREE.MathUtils.lerp(0.95, 0.14, mix);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.32, -0.44, mix) * s, env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.1, -0.14, mix), env);
+        if (isRight) {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.24, env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, elbow, env);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.62, env);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.32, env);
+        } else {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.24, env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, elbow, env);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.62, env);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.32, env);
+        }
+        break;
+      }
+
+      case 'meteor-raise': {
+        // Interpolate cleanly between overhead summon and forward hurl (no >3 rad over-rotation)
+        const mix = smoothstep(0.66, 0.84, p);
+        const armX = THREE.MathUtils.lerp(2.68, 1.48, mix);
+        const armZ = THREE.MathUtils.lerp(-0.26, -0.12, mix);
+        const elbow = THREE.MathUtils.lerp(0.34, 0.12, mix);
+        jp.pPosY += 0.18 * env * (1 - mix * 0.5);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.22, -0.28, mix), env);
+        jp.headX = THREE.MathUtils.lerp(jp.headX, THREE.MathUtils.lerp(0.26, -0.1, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, armX, env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, armX, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, armZ, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, -armZ, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, elbow, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, elbow, env);
+        break;
+      }
+
+      case 'qs-time-slam': {
+        const mix = smoothstep(0.38, 0.56, p);
+        const slamWave = smoothstep(0.42, 0.6, p) * (1 - smoothstep(0.84, 1, p));
+        jp.pPosY -= slamWave * 0.18;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.2, -0.34, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, THREE.MathUtils.lerp(2.28, 0.52, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(2.28, 0.52, mix), env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, THREE.MathUtils.lerp(-0.46, -0.22, mix), env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, THREE.MathUtils.lerp(0.46, 0.22, mix), env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, THREE.MathUtils.lerp(0.45, 0.2, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, THREE.MathUtils.lerp(0.45, 0.2, mix), env);
+        jp.uLegLX = THREE.MathUtils.lerp(jp.uLegLX, 0.48, slamWave);
+        jp.lLegLX = THREE.MathUtils.lerp(jp.lLegLX, -0.78, slamWave);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, -0.28, slamWave);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.45, slamWave);
+        break;
+      }
+
+      case 'qs-finisher-punch': {
+        const mix = smoothstep(0.26, 0.5, p);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.55, -0.68, mix), env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.08, -0.24, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(0.68, 1.68, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, THREE.MathUtils.lerp(1.45, 0.08, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.56, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 1.18, env);
+        break;
+      }
+
+      case 'strange-disc-cast': {
+        const thrust = smoothstep(0.06, 0.26, p) * (1 - smoothstep(0.7, 1, p));
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, -0.28, thrust);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.54, thrust);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.18, thrust);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.22, thrust);
+        jp.rightHandRotX = THREE.MathUtils.lerp(jp.rightHandRotX, -0.52, thrust);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.92, thrust);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.26, thrust);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.65, thrust);
+        break;
+      }
+
+      case 'strange-shield-cast': {
+        // Smooth circular mandala sweep with clean frame-0 ramp-in
+        const arcWeight = smoothstep(0, 0.2, p) * (1 - smoothstep(0.76, 1, p));
+        const sweep = p * Math.PI * 1.65;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.06, arcWeight);
+        jp.uArmLX = THREE.MathUtils.lerp(
+          jp.uArmLX,
+          1.34 + Math.sin(sweep) * 0.18,
+          arcWeight,
+        );
+        jp.uArmRX = THREE.MathUtils.lerp(
+          jp.uArmRX,
+          1.34 - Math.sin(sweep) * 0.18,
+          arcWeight,
+        );
+        jp.uArmLZ = THREE.MathUtils.lerp(
+          jp.uArmLZ,
+          -0.22 - Math.cos(sweep) * 0.16,
+          arcWeight,
+        );
+        jp.uArmRZ = THREE.MathUtils.lerp(
+          jp.uArmRZ,
+          0.22 + Math.cos(sweep) * 0.16,
+          arcWeight,
+        );
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.38, arcWeight);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.38, arcWeight);
+        break;
+      }
+
+      case 'strange-clones-precast':
+      case 'strange-clones-cast': {
+        const isPre = kind === 'strange-clones-precast';
+        const mix = isPre ? smoothstep(0, 0.45, p) : smoothstep(0.3, 0.6, p);
+        const armZ = isPre
+          ? -0.26 * (1 - mix) - 0.56 * mix
+          : THREE.MathUtils.lerp(-0.22, -0.92, mix);
+        jp.pPosY += (isPre ? 0.1 : 0.22) * env;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, 0.16, env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, isPre ? 1.24 : 1.56, env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, isPre ? 1.24 : 1.56, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, armZ, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, -armZ, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, isPre ? 0.72 : 0.28, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, isPre ? 0.72 : 0.28, env);
+        break;
+      }
+
+      case 'ancient-one-extract':
+      case 'purgatory-grasp-cast': {
+        const push = smoothstep(0.1, 0.35, p) * (1 - smoothstep(0.75, 1, p));
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.14, push);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.5, push);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.5, push);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.18, push);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.18, push);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.22, push);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.22, push);
+        jp.leftHandRotX = THREE.MathUtils.lerp(jp.leftHandRotX, -0.48, push);
+        jp.rightHandRotX = THREE.MathUtils.lerp(jp.rightHandRotX, -0.48, push);
+        break;
+      }
+
+      case 'invisible-disc-throw':
+      case 'cap-shield-throw':
+      case 'thor-mjolnir-throw': {
+        const mix = smoothstep(0.24, 0.54, p);
+        const isLeft = kind === 'invisible-disc-throw';
+        const s = isLeft ? -1 : 1;
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.44, -0.58, mix) * s, env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.1, -0.2, mix), env);
+        if (isLeft) {
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, THREE.MathUtils.lerp(2.05, 1.38, mix), env);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, THREE.MathUtils.lerp(-0.78, -0.1, mix), env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, THREE.MathUtils.lerp(0.68, 0.12, mix), env);
+        } else {
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(2.05, 1.38, mix), env);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, THREE.MathUtils.lerp(0.78, 0.1, mix), env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, THREE.MathUtils.lerp(0.68, 0.12, mix), env);
+        }
+        break;
+      }
+
+      case 'cap-shield-catch':
+      case 'thor-mjolnir-catch': {
+        const catchSnap = smoothstep(0, 0.22, p) * (1 - smoothstep(0.65, 1, p));
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, 0.24, catchSnap);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.24, catchSnap);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.26, catchSnap);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.85, catchSnap);
+        break;
+      }
+
+      case 'cap-combo-1':
+      case 'widow-punch-1': {
+        const mix = smoothstep(0.2, 0.48, p);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.32, -0.48, mix), env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.06, -0.18, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(0.64, 1.62, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, THREE.MathUtils.lerp(1.32, 0.12, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.72, env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 1.28, env);
+        break;
+      }
+
+      case 'cap-combo-2':
+      case 'widow-punch-2': {
+        const mix = smoothstep(0.2, 0.48, p);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(-0.34, 0.52, mix), env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.06, -0.2, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, THREE.MathUtils.lerp(0.64, 1.64, mix), env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, THREE.MathUtils.lerp(1.32, 0.12, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.78, env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 1.22, env);
+        break;
+      }
+
+      case 'cap-combo-3': {
+        const mix = smoothstep(0.24, 0.54, p);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.5, -0.62, mix), env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.1, -0.26, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, THREE.MathUtils.lerp(0.95, 1.56, mix), env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, THREE.MathUtils.lerp(-0.68, 0.28, mix), env);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, THREE.MathUtils.lerp(0.85, 0.24, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.46, env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.48, env);
+        break;
+      }
+
+      case 'mjolnir-combo-1': {
+        const mix = smoothstep(0.22, 0.52, p);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(0.45, -0.58, mix), env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.1, -0.2, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(1.72, 1.24, mix), env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, THREE.MathUtils.lerp(0.82, -0.45, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.24, env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.48, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.48, env);
+        break;
+      }
+
+      case 'mjolnir-combo-2': {
+        const mix = smoothstep(0.22, 0.52, p);
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, THREE.MathUtils.lerp(-0.48, 0.56, mix), env);
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.08, -0.22, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(1.38, 1.62, mix), env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, THREE.MathUtils.lerp(-0.56, 0.85, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.22, env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.44, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.54, env);
+        break;
+      }
+
+      case 'mjolnir-combo-3': {
+        // Interpolate cleanly overhead -> smash forward (prevents >3 rad backward flip)
+        const mix = smoothstep(0.28, 0.48, p);
+        const smashImpact = smoothstep(0.36, 0.54, p) * (1 - smoothstep(0.82, 1, p));
+        jp.pPosY -= smashImpact * 0.14;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.24, -0.36, mix), env);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, THREE.MathUtils.lerp(2.68, 0.98, mix), env);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, THREE.MathUtils.lerp(0.32, 0.08, mix), env);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, THREE.MathUtils.lerp(0.38, 0.12, mix), env);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.55, env);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.62, env);
+        jp.uLegLX = THREE.MathUtils.lerp(jp.uLegLX, 0.42, smashImpact);
+        jp.lLegLX = THREE.MathUtils.lerp(jp.lLegLX, -0.68, smashImpact);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, -0.32, smashImpact);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.4, smashImpact);
+        break;
+      }
+
+      case 'vampire-stomp-dive': {
+        const dive = smoothstep(0.06, 0.35, p) * (1 - smoothstep(0.75, 1, p));
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.32, dive);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.32, dive);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.32, dive);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.78, dive);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.78, dive);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, 0.52, dive);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.36, dive);
+        jp.uLegLX = THREE.MathUtils.lerp(jp.uLegLX, -0.24, dive);
+        jp.lLegLX = THREE.MathUtils.lerp(jp.lLegLX, -0.68, dive);
+        break;
+      }
+
+      case 'silver-sonic-blast':
+      case 'silver-cosmic-blast': {
+        const heavy = kind === 'silver-cosmic-blast';
+        const fire = smoothstep(0.08, 0.28, p) * (1 - smoothstep(0.72, 1, p));
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, heavy ? 0.14 : -0.08, fire);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.54, fire);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.54, fire);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, heavy ? -0.34 : -0.14, fire);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, heavy ? 0.34 : 0.14, fire);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.16, fire);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.16, fire);
+        break;
+      }
+
+      case 'storm-lightning-cast':
+      case 'storm-ice-create':
+      case 'storm-ice-launch': {
+        if (kind === 'storm-lightning-cast') {
+          const raise = smoothstep(0.06, 0.3, p) * (1 - smoothstep(0.75, 1, p));
+          jp.pPosY += 0.22 * raise;
+          jp.chestX = THREE.MathUtils.lerp(jp.chestX, 0.2, raise);
+          jp.headX = THREE.MathUtils.lerp(jp.headX, 0.26, raise);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 2.52, raise);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 2.52, raise);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.44, raise);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.44, raise);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.24, raise);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.24, raise);
+        } else if (kind === 'storm-ice-create') {
+          const gather = smoothstep(0.08, 0.35, p) * (1 - smoothstep(0.75, 1, p));
+          jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.12, gather);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.24, gather);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.24, gather);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.45, gather);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.45, gather);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.65, gather);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.65, gather);
+        } else {
+          const mix = smoothstep(0.18, 0.46, p);
+          jp.chestX = THREE.MathUtils.lerp(jp.chestX, THREE.MathUtils.lerp(0.1, -0.22, mix), env);
+          jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 1.56, env);
+          jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 1.56, env);
+          jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.12, env);
+          jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.12, env);
+          jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.14, env);
+          jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.14, env);
+        }
+        break;
+      }
+
+      case 'mystique-morph': {
+        const pose = smoothstep(0.08, 0.36, p) * (1 - smoothstep(0.72, 1, p));
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.12, pose);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.85, pose);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, 0.85, pose);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.58, pose);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.58, pose);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 0.65, pose);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.65, pose);
+        break;
+      }
+
+      case 'mystique-chain-leap': {
+        const leap = smoothstep(0.06, 0.28, p) * (1 - smoothstep(0.75, 1, p));
+        jp.pPosY += 0.16 * leap;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, -0.28, leap);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, 0.85, leap);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -1.12, leap);
+        jp.uLegLX = THREE.MathUtils.lerp(jp.uLegLX, -0.45, leap);
+        jp.lLegLX = THREE.MathUtils.lerp(jp.lLegLX, -0.32, leap);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.92, leap);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, -0.42, leap);
+        break;
+      }
+
+      case 'mystique-chain-kick': {
+        // Complete 360° spin so wrapAngle(pRotY) cleanly returns to 0 with zero exit snap
+        const kick = smoothstep(0.2, 0.45, p) * (1 - smoothstep(0.72, 1, p));
+        jp.pRotY = smoothstep(0.06, 0.72, p) * Math.PI * 2;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, 0.24, kick);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, 1.56, kick);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.1, kick);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.75, kick);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.65, kick);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, -0.36, kick);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.55, kick);
+        break;
+      }
+
+      case 'widow-grapple-cast':
+      case 'widow-taser-fire': {
+        const isGrapple = kind === 'widow-grapple-cast';
+        const fire = smoothstep(0.06, 0.26, p) * (1 - smoothstep(0.72, 1, p));
+        jp.chestY = THREE.MathUtils.lerp(jp.chestY, -0.34, fire);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, isGrapple ? 1.88 : 1.54, fire);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.1, fire);
+        jp.lArmRX = THREE.MathUtils.lerp(jp.lArmRX, 0.14, fire);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.65, fire * 0.75);
+        jp.lArmLX = THREE.MathUtils.lerp(jp.lArmLX, 1.15, fire * 0.75);
+        break;
+      }
+
+      case 'widow-punch-3': {
+        // Complete 360° spinning roundhouse/backfist combo finisher with smooth exit
+        const kick = smoothstep(0.22, 0.46, p) * (1 - smoothstep(0.74, 1, p));
+        jp.pRotY = smoothstep(0.06, 0.74, p) * Math.PI * 2;
+        jp.chestX = THREE.MathUtils.lerp(jp.chestX, 0.22, kick);
+        jp.uLegRX = THREE.MathUtils.lerp(jp.uLegRX, 1.52, kick);
+        jp.lLegRX = THREE.MathUtils.lerp(jp.lLegRX, -0.12, kick);
+        jp.uArmLX = THREE.MathUtils.lerp(jp.uArmLX, 0.92, kick);
+        jp.uArmLZ = THREE.MathUtils.lerp(jp.uArmLZ, -0.68, kick);
+        jp.uArmRX = THREE.MathUtils.lerp(jp.uArmRX, -0.4, kick);
+        jp.uArmRZ = THREE.MathUtils.lerp(jp.uArmRZ, 0.58, kick);
+        break;
+      }
     }
   }
 }

@@ -65,9 +65,11 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
       />
 
       <div
-        className="relative z-10 flex w-full flex-col gap-4 rounded-[16px] p-5 sm:p-6 animate-cartoon-pop-in"
+        className={`relative z-10 flex w-full max-h-[92vh] overflow-y-auto flex-col rounded-[16px] animate-cartoon-pop-in ${
+          isPc ? 'gap-4 p-6' : 'gap-2.5 p-3.5'
+        }`}
         style={{
-          maxWidth: isPc ? '620px' : '520px',
+          maxWidth: isPc ? '620px' : '460px',
           backgroundColor: '#232856',
           backgroundImage: PURPLE_DOT_PATTERN,
           backgroundSize: '12px 12px',
@@ -78,9 +80,11 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
       >
         {/* Header: Mode & Visibility */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <span
-              className="rounded-[7px] px-3 py-1 font-cartoon text-[13px] font-extrabold italic uppercase tracking-wide text-[#0B0D18]"
+              className={`rounded-[7px] font-cartoon font-extrabold italic uppercase tracking-wide text-[#0B0D18] ${
+                isPc ? 'px-3 py-1 text-[13px]' : 'px-2.5 py-0.5 text-[11px]'
+              }`}
               style={{
                 backgroundColor: '#FFCC33',
                 border: '2px solid #0B0D18',
@@ -90,9 +94,9 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
               {getModeTitle(room)}
             </span>
             <span
-              className={`rounded-[7px] px-2.5 py-1 font-cartoon text-[12px] font-bold uppercase tracking-wide ${
+              className={`rounded-[7px] font-cartoon font-bold uppercase tracking-wide ${
                 room.isPrivate ? 'bg-amber-700/80 text-amber-200' : 'bg-emerald-800/80 text-emerald-200'
-              }`}
+              } ${isPc ? 'px-2.5 py-1 text-[12px]' : 'px-2 py-0.5 text-[10.5px]'}`}
               style={{ border: '2px solid #0B0D18' }}
             >
               {room.isPrivate ? 'Private' : 'Public'}
@@ -100,7 +104,9 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
           </div>
 
           <span
-            className="font-cartoon text-[14px] font-extrabold tabular-nums text-white"
+            className={`font-cartoon font-extrabold tabular-nums text-white ${
+              isPc ? 'text-[14px]' : 'text-[12px]'
+            }`}
             style={{ textShadow: '0 1.5px 0 #0B0D18' }}
           >
             {joinedCount} / {room.maxPlayers} Players
@@ -109,22 +115,24 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
 
         {/* Waiting Status Banner */}
         <div
-          className="flex flex-col items-center justify-center gap-1.5 rounded-[12px] px-4 py-4 text-center"
+          className={`flex flex-col items-center justify-center gap-1 rounded-[12px] text-center ${
+            isPc ? 'px-4 py-4' : 'px-3 py-2.5'
+          }`}
           style={{
             backgroundColor: '#15193B',
             border: '2.5px solid #0B0D18',
             boxShadow: 'inset 0 3px 0 rgba(0, 0, 0, 0.45)',
           }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <span
-              className={`inline-block h-3 w-3 rounded-full ${
-                neededCount > 0 ? 'animate-pulse bg-[#FFD147]' : 'bg-emerald-400'
-              }`}
+              className={`inline-block rounded-full ${
+                isPc ? 'h-3 w-3' : 'h-2.5 w-2.5'
+              } ${neededCount > 0 ? 'animate-pulse bg-[#FFD147]' : 'bg-emerald-400'}`}
             />
             <h1
               className={`font-cartoon font-extrabold italic uppercase tracking-wider text-white ${
-                isPc ? 'text-[26px]' : 'text-[18px]'
+                isPc ? 'text-[26px]' : 'text-[16.5px]'
               }`}
               style={{
                 WebkitTextStroke: '2.5px #0B0D18',
@@ -136,7 +144,7 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
             </h1>
           </div>
 
-          <p className="font-cartoon text-[13.5px] font-bold text-slate-200">
+          <p className={`font-cartoon font-bold text-slate-200 ${isPc ? 'text-[13.5px]' : 'text-[11.5px]'}`}>
             {neededCount > 0
               ? `${neededCount} more ${neededCount === 1 ? 'player' : 'players'} needed to start character selection`
               : 'Launching Character Selection...'}
@@ -145,18 +153,22 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
 
         {/* Join Code Box */}
         <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] px-4 py-3"
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-[10px] ${
+            isPc ? 'px-4 py-3' : 'px-3 py-2'
+          }`}
           style={{
             backgroundColor: '#1A1F47',
             border: '2px solid #0B0D18',
           }}
         >
           <div className="flex flex-col">
-            <span className="font-cartoon text-[11px] font-bold uppercase tracking-wider text-slate-300">
+            <span className={`font-cartoon font-bold uppercase tracking-wider text-slate-300 ${isPc ? 'text-[11px]' : 'text-[9.5px]'}`}>
               Match Join Code
             </span>
             <span
-              className="font-cartoon text-[24px] font-extrabold tracking-[0.28em] text-[#FFD147]"
+              className={`font-cartoon font-extrabold tracking-[0.26em] text-[#FFD147] ${
+                isPc ? 'text-[24px]' : 'text-[18.5px]'
+              }`}
               style={{ textShadow: '0 2px 0 #0B0D18' }}
             >
               {room.code}
@@ -166,7 +178,9 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
           <button
             type="button"
             onClick={handleCopyCode}
-            className="cursor-pointer rounded-[8px] px-4 py-2 font-cartoon text-[13px] font-extrabold italic uppercase tracking-wide text-[#0B0D18] transition-transform active:scale-95"
+            className={`cursor-pointer rounded-[8px] font-cartoon font-extrabold italic uppercase tracking-wide text-[#0B0D18] transition-transform active:scale-95 ${
+              isPc ? 'px-4 py-2 text-[13px]' : 'px-3 py-1.5 text-[11.5px]'
+            }`}
             style={{
               backgroundColor: copied ? '#4ADE80' : '#FFCC33',
               border: '2px solid #0B0D18',
@@ -178,20 +192,22 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
         </div>
 
         {/* Player Roster Slots */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className={`grid grid-cols-2 ${isPc ? 'gap-2' : 'gap-1.5'}`}>
           {Array.from({ length: room.maxPlayers }, (_, idx) => {
             const player = room.players[idx];
             if (!player) {
               return (
                 <div
                   key={`empty-${idx}`}
-                  className="flex items-center justify-between rounded-[8px] px-3 py-2 opacity-65"
+                  className={`flex items-center justify-between rounded-[8px] opacity-65 ${
+                    isPc ? 'px-3 py-2' : 'px-2.5 py-1.5'
+                  }`}
                   style={{
                     backgroundColor: '#121633',
                     border: '2px dashed rgba(148, 163, 184, 0.4)',
                   }}
                 >
-                  <span className="font-cartoon text-[12px] font-bold uppercase tracking-wide text-slate-400">
+                  <span className={`font-cartoon font-bold uppercase tracking-wide text-slate-400 ${isPc ? 'text-[12px]' : 'text-[10px]'}`}>
                     Waiting for player...
                   </span>
                 </div>
@@ -208,23 +224,25 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
             return (
               <div
                 key={player.playerId}
-                className="flex items-center justify-between gap-2 rounded-[8px] px-3 py-2"
+                className={`flex items-center justify-between gap-1.5 rounded-[8px] ${
+                  isPc ? 'px-3 py-2' : 'px-2.5 py-1.5'
+                }`}
                 style={{
                   backgroundColor: isSelf ? '#223A78' : '#181D42',
                   border: isSelf ? '2px solid #60A5FA' : '2px solid #0B0D18',
                 }}
               >
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate font-cartoon text-[13.5px] font-bold text-white">
+                  <span className={`truncate font-cartoon font-bold text-white ${isPc ? 'text-[13.5px]' : 'text-[11.5px]'}`}>
                     {player.name}
                   </span>
                   {player.isOwner && (
-                    <span className="shrink-0 rounded bg-[#FFD147] px-1.5 py-0.5 font-cartoon text-[9.5px] font-extrabold uppercase text-[#0B0D18]">
+                    <span className="shrink-0 rounded bg-[#FFD147] px-1.5 py-0.5 font-cartoon text-[9px] font-extrabold uppercase text-[#0B0D18]">
                       Host
                     </span>
                   )}
                 </div>
-                <span className="shrink-0 font-cartoon text-[11px] font-bold uppercase text-slate-300">
+                <span className={`shrink-0 font-cartoon font-bold uppercase text-slate-300 ${isPc ? 'text-[11px]' : 'text-[9.5px]'}`}>
                   {teamTag}
                 </span>
               </div>
@@ -233,11 +251,13 @@ export const MatchWaitingLobby = memo(function MatchWaitingLobby({
         </div>
 
         {/* Leave Button */}
-        <div className="flex justify-center pt-1">
+        <div className="flex justify-center pt-0.5">
           <button
             type="button"
             onClick={onLeave}
-            className="cursor-pointer rounded-[9px] px-6 py-2.5 font-cartoon text-[14.5px] font-bold italic uppercase tracking-wider text-white transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
+            className={`cursor-pointer rounded-[9px] font-cartoon font-bold italic uppercase tracking-wider text-white transition-transform hover:-translate-y-0.5 active:translate-y-0.5 ${
+              isPc ? 'px-6 py-2.5 text-[14.5px]' : 'px-5 py-1.5 text-[12.5px]'
+            }`}
             style={{
               backgroundColor: '#991B2C',
               border: '2.5px solid #0B0D18',

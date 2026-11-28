@@ -166,21 +166,23 @@ function enhanceCloudMaterial(
         float underOcclusion = smoothstep(-0.85, 0.15, vCloudLocalPos.y);
         float rBlend = clamp(uCloudRitualRed, 0.0, 1.0);
 
-        // Stylized cool periwinkle underside bounce + warm sunlit top (shifts crimson during Ritual)
-        vec3 shadowTint = mix(vec3(0.72, 0.83, 0.97), vec3(0.44, 0.05, 0.10), rBlend);
-        vec3 warmCream = mix(vec3(1.04, 0.99, 0.93), vec3(0.95, 0.24, 0.28), rBlend);
-        vec3 sculpted = mix(shadowTint, warmCream, clamp(topFactor * 0.68 + sunWrap * 0.42, 0.0, 1.0));
+        // Stepped pixel-cel cool periwinkle underside + warm sunlit crown
+        vec3 shadowTint = mix(vec3(0.70, 0.82, 0.97), vec3(0.44, 0.05, 0.10), rBlend);
+        vec3 warmCream = mix(vec3(1.05, 1.00, 0.94), vec3(0.95, 0.24, 0.28), rBlend);
+        float rawLit = clamp(topFactor * 0.68 + sunWrap * 0.42, 0.0, 1.0);
+        float celLit = mix(rawLit, floor(rawLit * 4.0 + 0.35) / 4.0, 0.58);
+        vec3 sculpted = mix(shadowTint, warmCream, celLit);
         outgoingLight *= mix(0.84, 1.08, underOcclusion * 0.65 + topFactor * 0.35);
-        outgoingLight = mix(outgoingLight, outgoingLight * sculpted, 0.52);
+        outgoingLight = mix(outgoingLight, outgoingLight * sculpted, 0.56);
 
-        // Soft silver-lining / forward subsurface scattering toward sun
+        // Crisp silver-lining / forward subsurface scattering toward sun
         float rimView = pow(1.0 - max(dot(cN, cV), 0.0), 2.3);
         float sunForward = pow(max(dot(-cV, uCloudSunDir), 0.0), 3.0);
         float rimScatter = rimView * (0.35 + sunForward * 1.15);
         vec3 silverBase = mix(vec3(0.92, 0.97, 1.0), vec3(0.88, 0.14, 0.22), rBlend);
         vec3 silverSun = mix(vec3(1.0, 0.93, 0.78), vec3(1.0, 0.32, 0.34), rBlend);
         vec3 silverRim = mix(silverBase, silverSun, sunForward);
-        outgoingLight += silverRim * rimScatter * ${isDistant ? '0.16' : '0.22'};
+        outgoingLight += silverRim * rimScatter * ${isDistant ? '0.16' : '0.24'};
 
         #include <opaque_fragment>`,
       );
@@ -188,29 +190,39 @@ function enhanceCloudMaterial(
 }
 
 /**
- * Generates an additive radial golden corona texture for the stylized sun halo.
+ * Generates a crisp stepped pixel corona texture for the stylized sun halo.
  */
 function createSunCoronaTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const res = 48;
+  const scale = 4;
+  const size = res * scale;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
+  ctx.imageSmoothingEnabled = false;
+  const c = (res - 1) * 0.5;
 
-  const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
-  grad.addColorStop(0.0, 'rgba(255, 252, 232, 0.95)');
-  grad.addColorStop(0.16, 'rgba(255, 238, 178, 0.68)');
-  grad.addColorStop(0.42, 'rgba(255, 212, 132, 0.22)');
-  grad.addColorStop(0.72, 'rgba(255, 198, 118, 0.06)');
-  grad.addColorStop(1.0, 'rgba(255, 190, 110, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      const d = Math.hypot(x - c, y - c) / (res * 0.48);
+      let a = 0;
+      if (d < 0.16) a = 0.92;
+      else if (d < 0.30) a = 0.62;
+      else if (d < 0.50) a = 0.22;
+      else if (d < 0.75) a = 0.07;
+      if (a > 0) {
+        ctx.fillStyle = `rgba(255, 240, 178, ${a})`;
+        ctx.fillRect(x * scale, y * scale, scale, scale);
+      }
+    }
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
 }

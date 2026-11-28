@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { PhoenixSkinVariant } from './characterConfig';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 export const PHOENIX_WAVE_RADIUS = 2.65;
 export const PAIN_INFLICTION_EXPLOSION_RADIUS = 5.2;
@@ -58,28 +63,40 @@ const flameWispTexCache = new Map<string, THREE.CanvasTexture>();
 const flameRingTexCache = new Map<string, THREE.CanvasTexture>();
 let cachedIridescentWaveTex: THREE.CanvasTexture | null = null;
 
+function makePixelTextureFromDraw(
+  size: number,
+  draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  draw(ctx, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createFireOrbTexture(palette: PhoenixPalette): THREE.CanvasTexture {
   const key = `${palette.innerRgba}|${palette.midRgba}|${palette.outerRgba}`;
   const cached = fireOrbTexCache.get(key);
   if (cached) return cached;
 
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-  grad.addColorStop(0.0, palette.innerRgba);
-  grad.addColorStop(0.35, palette.midRgba);
-  grad.addColorStop(0.72, palette.outerRgba);
-  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  const tex = makePixelTextureFromDraw(48, (ctx, size) => {
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 1, half, half, half);
+    grad.addColorStop(0.0, palette.innerRgba);
+    grad.addColorStop(0.35, palette.midRgba);
+    grad.addColorStop(0.72, palette.outerRgba);
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  });
   fireOrbTexCache.set(key, tex);
   return tex;
 }
@@ -89,33 +106,23 @@ function createFlameWispTexture(palette: PhoenixPalette): THREE.CanvasTexture {
   const cached = flameWispTexCache.get(key);
   if (cached) return cached;
 
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-
-  ctx.clearRect(0, 0, size, size);
-
-  // Teardrop / rising flame tongue silhouette for organic fire particles
-  ctx.save();
-  ctx.translate(half, half * 1.08);
-  ctx.scale(0.84, 1.15);
-  const grad = ctx.createRadialGradient(0, 4, 2, 0, -4, half * 0.78);
-  grad.addColorStop(0.0, palette.innerRgba);
-  grad.addColorStop(0.38, palette.midRgba);
-  grad.addColorStop(0.75, palette.outerRgba);
-  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, half * 0.78, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  const tex = makePixelTextureFromDraw(48, (ctx, size) => {
+    const half = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.translate(half, half * 1.08);
+    ctx.scale(0.84, 1.15);
+    const grad = ctx.createRadialGradient(0, 2, 1, 0, -2, half * 0.78);
+    grad.addColorStop(0.0, palette.innerRgba);
+    grad.addColorStop(0.38, palette.midRgba);
+    grad.addColorStop(0.75, palette.outerRgba);
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, half * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
   flameWispTexCache.set(key, tex);
   return tex;
 }
@@ -125,25 +132,17 @@ function createFlameRingTexture(palette: PhoenixPalette): THREE.CanvasTexture {
   const cached = flameRingTexCache.get(key);
   if (cached) return cached;
 
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-
-  const grad = ctx.createRadialGradient(half, half, half * 0.4, half, half, half * 0.94);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
-  grad.addColorStop(0.45, palette.outerRgba);
-  grad.addColorStop(0.68, palette.innerRgba);
-  grad.addColorStop(0.84, palette.midRgba);
-  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  const tex = makePixelTextureFromDraw(48, (ctx, size) => {
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, half * 0.4, half, half, half * 0.94);
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
+    grad.addColorStop(0.45, palette.outerRgba);
+    grad.addColorStop(0.68, palette.innerRgba);
+    grad.addColorStop(0.84, palette.midRgba);
+    grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  });
   flameRingTexCache.set(key, tex);
   return tex;
 }
@@ -151,25 +150,17 @@ function createFlameRingTexture(palette: PhoenixPalette): THREE.CanvasTexture {
 function createIridescentWaveTexture(): THREE.CanvasTexture {
   if (cachedIridescentWaveTex) return cachedIridescentWaveTex;
 
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-
-  const grad = ctx.createRadialGradient(half, half, half * 0.48, half, half, half * 0.96);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
-  grad.addColorStop(0.55, 'rgba(210, 240, 255, 0.14)');
-  grad.addColorStop(0.72, 'rgba(255, 255, 255, 0.52)');
-  grad.addColorStop(0.85, 'rgba(255, 205, 245, 0.24)');
-  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  const tex = makePixelTextureFromDraw(48, (ctx, size) => {
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, half * 0.48, half, half, half * 0.96);
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
+    grad.addColorStop(0.55, 'rgba(210, 240, 255, 0.16)');
+    grad.addColorStop(0.72, 'rgba(255, 255, 255, 0.58)');
+    grad.addColorStop(0.85, 'rgba(255, 205, 245, 0.28)');
+    grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  });
   cachedIridescentWaveTex = tex;
   return tex;
 }
@@ -194,17 +185,21 @@ export class HandFireAura {
 
     this.orbMat = new THREE.SpriteMaterial({
       map: this.orbTex,
+      color: new THREE.Color('#FFFFFF').multiplyScalar(1.55),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.9,
+      opacity: 0.92,
+      toneMapped: false,
     });
     this.ringMat = new THREE.SpriteMaterial({
       map: this.ringTex,
+      color: new THREE.Color('#FFFFFF').multiplyScalar(1.45),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.88,
+      toneMapped: false,
     });
 
     this.orb = new THREE.Sprite(this.orbMat);
@@ -232,8 +227,8 @@ export class HandFireAura {
       baseScale * 1.45 * (1 + Math.sin(this.time * 5.2) * 0.08) * clamped,
     );
     this.ringMat.rotation = this.time * 2.6;
-    this.orbMat.opacity = Math.min(1, 0.78 * clamped);
-    this.ringMat.opacity = Math.min(1, 0.82 * clamped);
+    this.orbMat.opacity = Math.min(1, 0.8 * clamped);
+    this.ringMat.opacity = Math.min(1, 0.84 * clamped);
   }
 
   public dispose(): void {
@@ -255,7 +250,7 @@ interface WingFlameNode {
 
 /**
  * Pure Particle-Based Fiery Wings attached to character's upper back.
- * Zero beam/block geometry — sculpted entirely from animated fire & ember particles.
+ * Crisp pixel fire sprites with HDR bloom.
  */
 export class PhoenixWings {
   public readonly group = new THREE.Group();
@@ -289,23 +284,20 @@ export class PhoenixWings {
     targetGroup: THREE.Group,
     outNodes: WingFlameNode[],
   ): void {
-    // 1. Primary sweeping upper Phoenix wing arc (12 layered flame sprites)
     const primaryCount = 12;
     const coreColor = new THREE.Color(this.palette.coreHex);
     const midColor = new THREE.Color(this.palette.midHex);
     const outerColor = new THREE.Color(this.palette.outerHex);
     for (let i = 0; i < primaryCount; i++) {
-      const s = i / (primaryCount - 1); // 0 inner shoulder -> 1 wingtip
+      const s = i / (primaryCount - 1);
       const x = side * (0.08 + s * 1.12);
       const arch = Math.sin(s * Math.PI * 0.88) * 0.44 + s * 0.28;
       const y = 0.04 + arch;
       const z = 0.06 + s * 0.34;
 
-      const tint = new THREE.Color().lerpColors(
-        coreColor,
-        s > 0.6 ? outerColor : midColor,
-        s * 0.85,
-      );
+      const tint = new THREE.Color()
+        .lerpColors(coreColor, s > 0.6 ? outerColor : midColor, s * 0.85)
+        .multiplyScalar(1.42);
 
       const mat = new THREE.SpriteMaterial({
         map: this.flameTex,
@@ -314,6 +306,7 @@ export class PhoenixWings {
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const sprite = new THREE.Sprite(mat);
       const basePos = new THREE.Vector3(x, y, z);
@@ -333,7 +326,6 @@ export class PhoenixWings {
       });
     }
 
-    // 2. Secondary lower wing feather plume curve (9 flame particles)
     const secondaryCount = 9;
     for (let i = 0; i < secondaryCount; i++) {
       const s = i / (secondaryCount - 1);
@@ -341,11 +333,9 @@ export class PhoenixWings {
       const y = -0.08 + Math.sin(s * Math.PI * 0.75) * 0.2 - s * 0.16;
       const z = 0.08 + s * 0.26;
 
-      const tint = new THREE.Color().lerpColors(
-        midColor,
-        outerColor,
-        s * 0.9,
-      );
+      const tint = new THREE.Color()
+        .lerpColors(midColor, outerColor, s * 0.9)
+        .multiplyScalar(1.38);
 
       const mat = new THREE.SpriteMaterial({
         map: this.flameTex,
@@ -354,6 +344,7 @@ export class PhoenixWings {
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const sprite = new THREE.Sprite(mat);
       const basePos = new THREE.Vector3(x, y, z);
@@ -373,7 +364,6 @@ export class PhoenixWings {
       });
     }
 
-    // 3. Drifting fiery embers trailing from the wingtips & crest (10 particles)
     const emberCount = 10;
     for (let i = 0; i < emberCount; i++) {
       const s = 0.25 + (i / emberCount) * 0.75;
@@ -383,11 +373,12 @@ export class PhoenixWings {
 
       const mat = new THREE.SpriteMaterial({
         map: this.orbTex,
-        color: i % 2 === 0 ? this.palette.coreHex : this.palette.midHex,
+        color: new THREE.Color(i % 2 === 0 ? this.palette.coreHex : this.palette.midHex).multiplyScalar(1.55),
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const sprite = new THREE.Sprite(mat);
       const basePos = new THREE.Vector3(x, y, z);
@@ -493,26 +484,14 @@ export class PhoenixWings {
   }
 }
 
-interface FireParticle {
-  sprite: THREE.Sprite;
-  active: boolean;
-  age: number;
-  life: number;
-  offset: THREE.Vector3;
-  vel: THREE.Vector3;
-  startScale: number;
-  endScale: number;
-  maxOpacity: number;
-}
-
 interface FireballInstance {
   group: THREE.Group;
+  trail: RobloxTrail;
   vel: THREE.Vector3;
   age: number;
   maxAge: number;
   hitIds: Set<string>;
-  trailPositions: THREE.Vector3[];
-  trailSprites: THREE.Sprite[];
+  emberAccum: number;
 }
 
 interface SilhouetteParticleNode {
@@ -534,8 +513,6 @@ interface FireExplosionEffect {
   silhouetteGroup?: THREE.Group;
   silhouetteNodes?: SilhouetteParticleNode[];
   core: THREE.Sprite;
-  sparks: THREE.Sprite[];
-  sparkVels: THREE.Vector3[];
   age: number;
   life: number;
   maxRadius: number;
@@ -548,10 +525,11 @@ export class PhoenixVfxSystem {
   private readonly palette: PhoenixPalette;
   private readonly orbTex: THREE.CanvasTexture;
   private readonly flameTex: THREE.CanvasTexture;
-  private readonly ringTex: THREE.CanvasTexture;
   private readonly waveHaloTex: THREE.CanvasTexture;
 
-  private readonly flightTrailPool: FireParticle[] = [];
+  private readonly particlePool = new RobloxParticlePool(280, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(12, 16);
+
   private readonly fireballs: FireballInstance[] = [];
   private readonly explosions: FireExplosionEffect[] = [];
 
@@ -559,7 +537,7 @@ export class PhoenixVfxSystem {
   private readonly thinWaveGeo = new THREE.RingGeometry(0.88, 1.0, 32);
   private readonly headWaveGeo = new THREE.RingGeometry(0.32, 0.365, 28);
   private readonly domeGeo = new THREE.SphereGeometry(1, 20, 14);
-  private readonly fireballGeo = new THREE.SphereGeometry(0.15, 12, 10);
+  private readonly fireballGeo = new THREE.SphereGeometry(0.16, 12, 10);
 
   // Pain Infliction active telekinetic waves around BOTH Phoenix's head and target's head (NO beam)
   private readonly painPlayerHeadGroup = new THREE.Group();
@@ -569,22 +547,27 @@ export class PhoenixVfxSystem {
   private readonly painPlayerHalo: THREE.Sprite;
   private readonly painTargetHalo: THREE.Sprite;
   private painTime = 0;
+  private painMoteAccum = 0;
 
   private flightEmitAccum = 0;
   private readonly _tmpDir = new THREE.Vector3();
   private readonly _tmpTo = new THREE.Vector3();
+  private readonly _tmpPos = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpAccel = new THREE.Vector3();
   private readonly _tmpColor = new THREE.Color();
+  private readonly _tmpRot = new THREE.Euler();
 
   // Phoenix Special Revival VFX (60s cooldown): rising sphere + trail -> 4s giant silhouette
   private readonly revivalSphereGroup = new THREE.Group();
   private readonly revivalSphereMesh: THREE.Mesh;
   private readonly revivalSphereGlow: THREE.Sprite;
-  private readonly revivalTrailPool: FireParticle[] = [];
   private revivalTrailAccum = 0;
   private readonly revivalBirdGroup = new THREE.Group();
   private readonly revivalBirdNodes: SilhouetteParticleNode[] = [];
   private readonly revivalBirdCore: THREE.Sprite;
   private revivalTime = 0;
+  private revivalAmbientAccum = 0;
 
   // Phoenix Flight Dive ground aim indicator
   private readonly diveAimGroup = new THREE.Group();
@@ -598,37 +581,14 @@ export class PhoenixVfxSystem {
     this.palette = getPhoenixPalette(variant);
     this.orbTex = createFireOrbTexture(this.palette);
     this.flameTex = createFlameWispTexture(this.palette);
-    this.ringTex = createFlameRingTexture(this.palette);
     this.waveHaloTex = createIridescentWaveTexture();
 
     this.ringGeo.rotateX(-Math.PI / 2);
     this.thinWaveGeo.rotateX(-Math.PI / 2);
 
-    for (let i = 0; i < 36; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.orbTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.visible = false;
-      this.group.add(sprite);
-      this.flightTrailPool.push({
-        sprite,
-        active: false,
-        age: 0,
-        life: 0.65,
-        offset: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        startScale: 0.35,
-        endScale: 0.72,
-        maxOpacity: 0.72,
-      });
-    }
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
 
-    // Build nearly transparent iridescent telekinetic head wave rings for Phoenix & Target
+    // Build iridescent telekinetic head wave rings for Phoenix & Target
     const ringTilts: Array<[number, number, number]> = [
       [Math.PI / 2, 0, 0],
       [Math.PI / 2 + 0.42, 0.35, 0.25],
@@ -639,10 +599,11 @@ export class PhoenixVfxSystem {
       const pMat = new THREE.MeshBasicMaterial({
         color: 0xdff6ff,
         transparent: true,
-        opacity: 0.26,
+        opacity: 0.32,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
+        toneMapped: false,
       });
       const pMesh = new THREE.Mesh(this.headWaveGeo, pMat);
       pMesh.rotation.set(rx, ry, rz);
@@ -652,10 +613,11 @@ export class PhoenixVfxSystem {
       const tMat = new THREE.MeshBasicMaterial({
         color: 0xf4dcff,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.34,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
+        toneMapped: false,
       });
       const tMesh = new THREE.Mesh(this.headWaveGeo, tMat);
       tMesh.rotation.set(rx, ry, rz);
@@ -666,34 +628,37 @@ export class PhoenixVfxSystem {
     const pHaloMat = new THREE.SpriteMaterial({
       map: this.waveHaloTex,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.28,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.painPlayerHalo = new THREE.Sprite(pHaloMat);
-    this.painPlayerHalo.scale.setScalar(0.95);
+    this.painPlayerHalo.scale.setScalar(0.98);
     this.painPlayerHeadGroup.add(this.painPlayerHalo);
 
     const tHaloMat = new THREE.SpriteMaterial({
       map: this.waveHaloTex,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.3,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.painTargetHalo = new THREE.Sprite(tHaloMat);
-    this.painTargetHalo.scale.setScalar(1.05);
+    this.painTargetHalo.scale.setScalar(1.08);
     this.painTargetHeadGroup.add(this.painTargetHalo);
 
     this.painPlayerHeadGroup.visible = false;
     this.painTargetHeadGroup.visible = false;
     this.group.add(this.painPlayerHeadGroup, this.painTargetHeadGroup);
 
-    // Special Revival rising sphere + flame trail
+    // Special Revival rising sphere + flame aura
     const sphereCoreMat = new THREE.MeshBasicMaterial({
-      color: this.palette.coreHex,
+      color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.95),
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.98,
+      toneMapped: false,
     });
     this.revivalSphereMesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.46, 16, 12),
@@ -701,11 +666,12 @@ export class PhoenixVfxSystem {
     );
     const sphereGlowMat = new THREE.SpriteMaterial({
       map: this.orbTex,
-      color: this.palette.midHex,
+      color: new THREE.Color(this.palette.midHex).multiplyScalar(1.65),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.95,
+      toneMapped: false,
     });
     this.revivalSphereGlow = new THREE.Sprite(sphereGlowMat);
     this.revivalSphereGlow.scale.setScalar(2.4);
@@ -713,39 +679,16 @@ export class PhoenixVfxSystem {
     this.revivalSphereGroup.visible = false;
     this.group.add(this.revivalSphereGroup);
 
-    for (let i = 0; i < 34; i++) {
-      const tMat = new THREE.SpriteMaterial({
-        map: this.flameTex,
-        color: i % 2 === 0 ? this.palette.midHex : this.palette.outerHex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0,
-      });
-      const sp = new THREE.Sprite(tMat);
-      sp.visible = false;
-      this.group.add(sp);
-      this.revivalTrailPool.push({
-        sprite: sp,
-        active: false,
-        age: 0,
-        life: 0.55,
-        offset: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        startScale: 0.72,
-        endScale: 0.16,
-        maxOpacity: 0.9,
-      });
-    }
-
-    // Special Revival enormous 4-second Phoenix silhouette (~7.8m curved fiery wingspan)
+    // Special Revival enormous 4-second Phoenix silhouette (~9.2m curved fiery wingspan)
     this.revivalBirdCore = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
+        color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.55),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        opacity: 0.85,
+        opacity: 0.88,
+        toneMapped: false,
       }),
     );
     this.revivalBirdCore.position.set(0, 0.85, 0.35);
@@ -845,7 +788,6 @@ export class PhoenixVfxSystem {
         );
       }
 
-      // Sweeping upper pinion feather tips & radiant ember trail along outer wing span
       for (let k = 1; k <= 5; k++) {
         const s = k / 5;
         const x = side * (2.2 + s * 2.55);
@@ -878,12 +820,13 @@ export class PhoenixVfxSystem {
     this.diveAimOuterRing = new THREE.Mesh(
       diveOuterGeo,
       new THREE.MeshBasicMaterial({
-        color: this.palette.midHex,
+        color: new THREE.Color(this.palette.midHex).multiplyScalar(1.7),
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
 
@@ -892,23 +835,25 @@ export class PhoenixVfxSystem {
     this.diveAimInnerRing = new THREE.Mesh(
       diveInnerGeo,
       new THREE.MeshBasicMaterial({
-        color: this.palette.coreHex,
+        color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.9),
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
 
     this.diveAimCoreGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
-        color: this.palette.midHex,
+        color: new THREE.Color(this.palette.midHex).multiplyScalar(1.5),
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.7,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     this.diveAimCoreGlow.position.y = 0.25;
@@ -930,109 +875,87 @@ export class PhoenixVfxSystem {
     const fbGroup = new THREE.Group();
     fbGroup.position.copy(origin);
 
-    const coreMat = new THREE.MeshBasicMaterial({ color: this.palette.coreHex });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.palette.coreHex).multiplyScalar(2.15),
+      toneMapped: false,
+    });
     const core = new THREE.Mesh(this.fireballGeo, coreMat);
 
     const haloMat = new THREE.SpriteMaterial({
       map: this.orbTex,
+      color: new THREE.Color(this.palette.midHex).multiplyScalar(1.65),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.96,
+      toneMapped: false,
     });
     const halo = new THREE.Sprite(haloMat);
-    halo.scale.setScalar(0.74);
+    halo.scale.setScalar(0.84);
 
     fbGroup.add(core, halo);
     this.group.add(fbGroup);
 
-    const trailPositions: THREE.Vector3[] = [];
-    const trailSprites: THREE.Sprite[] = [];
-    for (let i = 0; i < 6; i++) {
-      trailPositions.push(origin.clone());
-      const tMat = new THREE.SpriteMaterial({
-        map: this.orbTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.62 * (1 - i / 6),
-      });
-      const tSprite = new THREE.Sprite(tMat);
-      tSprite.scale.setScalar(0.38 * (1 - i * 0.13));
-      tSprite.position.copy(origin);
-      this.group.add(tSprite);
-      trailSprites.push(tSprite);
-    }
+    const trail = new RobloxTrail({
+      maxPoints: 18,
+      width: 0.44,
+      colorStart: this.palette.coreHex,
+      colorEnd: this.palette.outerHex,
+      glow: 2.1,
+      opacity: 0.92,
+      lifetime: 0.28,
+      texture: 'chaos',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
 
     this.fireballs.push({
       group: fbGroup,
+      trail,
       vel: dir.clone().multiplyScalar(32.0),
       age: 0,
       maxAge: 1.35,
       hitIds: new Set<string>(),
-      trailPositions,
-      trailSprites,
+      emberAccum: 0,
     });
   }
 
   private spawnFireballImpact(pos: THREE.Vector3): void {
-    const grp = new THREE.Group();
-    grp.position.copy(pos);
+    this.impactPool.spawnShockRing(pos, this.palette.midHex, 0.35, 2.2, 0.85, 0.28, 2.0);
+    this._tmpRot.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.4);
+    this.impactPool.spawnSlash(pos, this._tmpRot, this.palette.coreHex, 0.4, 1.5, 0.22, 10, 1.9);
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: this.palette.midHex,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    this._tmpVel.set(0, 0, 0);
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos,
+      vel: this._tmpVel,
+      life: 0.22,
+      sizeStart: 0.85,
+      sizeEnd: 1.65,
+      colorStart: this.palette.coreHex,
+      colorEnd: this.palette.outerHex,
+      glow: 2.2,
     });
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
 
-    const coreMat = new THREE.SpriteMaterial({
-      map: this.orbTex,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      opacity: 0.96,
-    });
-    const core = new THREE.Sprite(coreMat);
-    core.scale.setScalar(0.75);
-
-    const sparks: THREE.Sprite[] = [];
-    const sparkVels: THREE.Vector3[] = [];
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + Math.random() * 0.5;
-      const sMat = new THREE.SpriteMaterial({
-        map: this.orbTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.9,
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.6 + Math.random() * 4.5;
+      this._tmpVel.set(Math.cos(a) * spd, 1.4 + Math.random() * 2.8, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'flame' : 'spark',
+        pos,
+        vel: this._tmpVel,
+        drag: 2.4,
+        life: 0.3 + Math.random() * 0.16,
+        sizeStart: 0.34,
+        sizeEnd: 0.06,
+        colorStart: this.palette.coreHex,
+        colorEnd: this.palette.outerHex,
+        glow: 1.95,
+        velocityStretch: i % 2 === 1 ? 0.05 : 0,
       });
-      const sp = new THREE.Sprite(sMat);
-      sp.scale.setScalar(0.24);
-      grp.add(sp);
-      sparks.push(sp);
-      sparkVels.push(
-        new THREE.Vector3(Math.cos(a) * 2.8, 1.2 + Math.random() * 1.4, Math.sin(a) * 2.8),
-      );
     }
-
-    grp.add(ring, core);
-    this.group.add(grp);
-
-    this.explosions.push({
-      kind: 'fireball-hit',
-      group: grp,
-      ring,
-      core,
-      sparks,
-      sparkVels,
-      age: 0,
-      life: 0.3,
-      maxRadius: 0.95,
-    });
   }
 
   private addSilhouetteParticle(
@@ -1052,11 +975,12 @@ export class PhoenixVfxSystem {
   ): void {
     const mat = new THREE.SpriteMaterial({
       map: useFlameTex ? this.flameTex : this.orbTex,
-      color: colorHex,
+      color: new THREE.Color(colorHex).multiplyScalar(1.48),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0,
+      toneMapped: false,
     });
     const sprite = new THREE.Sprite(mat);
     const basePos = new THREE.Vector3(x, y, z);
@@ -1074,10 +998,8 @@ export class PhoenixVfxSystem {
   }
 
   /**
-   * Spawns a large, fluid Phoenix bird silhouette made purely of animated fire particles:
-   * - Two wide symmetrical swept wings extending left & right
-   * - Pointed central rising flame crest/lance
-   * - Flowing blazing tail plume
+   * Spawns a large, fluid Phoenix bird silhouette made of animated fire particles
+   * reinforced with Roblox flared shockwave rings and fiery starburst bursts.
    */
   public spawnPhoenixWaveExplosion(
     center: THREE.Vector3,
@@ -1088,29 +1010,38 @@ export class PhoenixVfxSystem {
     grp.position.set(center.x, 0.04, center.z);
 
     const scaleBoost = stepIdx === 2 ? 1.26 : 1.0 + stepIdx * 0.08;
+    const radius = PHOENIX_WAVE_RADIUS * scaleBoost;
+
+    this.impactPool.spawnShockRing(center, this.palette.coreHex, 0.45, radius * 1.15, 1.35, 0.38, 2.0);
+    this.impactPool.spawnShockRing(center, this.palette.outerHex, 0.35, radius * 0.9, 0.9, 0.46, 1.85);
+    this._tmpRot.set(0, Math.random() * Math.PI * 2, (stepIdx % 2 === 0 ? 1 : -1) * 0.25);
+    this._tmpPos.set(center.x, center.y + 0.85, center.z);
+    this.impactPool.spawnSlash(this._tmpPos, this._tmpRot, this.palette.midHex, 0.85, radius * 1.05, 0.28, 8.5, 2.0);
 
     const ringMat = new THREE.MeshBasicMaterial({
-      color: this.palette.midHex,
+      color: new THREE.Color(this.palette.midHex).multiplyScalar(1.75),
       transparent: true,
       opacity: 0.92,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const ring = new THREE.Mesh(this.ringGeo, ringMat);
 
     const coreMat = new THREE.SpriteMaterial({
       map: this.orbTex,
+      color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.6),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.95,
+      toneMapped: false,
     });
     const core = new THREE.Sprite(coreMat);
     core.position.y = 0.85;
     core.scale.setScalar(2.6 * scaleBoost);
 
-    // Pure particle-sculpted Phoenix silhouette
     const silGroup = new THREE.Group();
     silGroup.position.y = 0.35;
     if (forwardDir && forwardDir.lengthSq() > 0.001) {
@@ -1118,7 +1049,6 @@ export class PhoenixVfxSystem {
     }
     const silNodes: SilhouetteParticleNode[] = [];
 
-    // 1. Pointed central Phoenix crown & torso flame column (ascending lance)
     for (let c = 0; c < 7; c++) {
       const f = c / 6;
       const y = 0.55 + f * 1.75;
@@ -1143,7 +1073,6 @@ export class PhoenixVfxSystem {
       );
     }
 
-    // 2. Flowing twin tail plumes trailing downward/back
     for (let t = 0; t < 6; t++) {
       const f = t / 5;
       const spreadX = (t % 2 === 0 ? 1 : -1) * (0.08 + f * 0.28);
@@ -1166,16 +1095,13 @@ export class PhoenixVfxSystem {
       );
     }
 
-    // 3. Two wide, symmetrical, multi-layered swept fire wings (left & right)
     for (const side of [-1, 1] as const) {
-      // Upper swept leading edge of each wing (11 particles per side)
       for (let i = 1; i <= 11; i++) {
         const s = i / 11;
         const x = side * (0.3 + s * 2.75) * scaleBoost;
         const arch = Math.sin(s * Math.PI * 0.86) * 1.05 + Math.pow(s, 1.48) * 0.84;
         const y = (0.68 + arch) * scaleBoost;
         const z = (s * 0.58 - Math.pow(s, 2) * 0.18) * scaleBoost;
-
         const hex =
           s < 0.35
             ? this.palette.coreHex
@@ -1200,12 +1126,11 @@ export class PhoenixVfxSystem {
         );
       }
 
-      // Lower secondary feather curve trailing below the wing arc (8 particles per side)
       for (let j = 1; j <= 8; j++) {
         const s = j / 8;
         const x = side * (0.38 + s * 2.15) * scaleBoost;
         const y = (0.48 + Math.sin(s * Math.PI * 0.72) * 0.54 - s * 0.16) * scaleBoost;
-        const z = (0.14 + s * 0.48) * scaleBoost;
+        const z = (0.14 + s * 0.46) * scaleBoost;
         const hex = s < 0.45 ? this.palette.midHex : this.palette.outerHex;
 
         this.addSilhouetteParticle(
@@ -1225,7 +1150,6 @@ export class PhoenixVfxSystem {
         );
       }
 
-      // Outer radiant pinion plumes bursting skyward at wingtips (4 particles per side)
       for (let k = 1; k <= 4; k++) {
         const s = k / 4;
         const x = side * (1.75 + s * 1.25) * scaleBoost;
@@ -1249,30 +1173,27 @@ export class PhoenixVfxSystem {
       }
     }
 
-    // 4. Radial ground flame sparks
-    const sparks: THREE.Sprite[] = [];
-    const sparkVels: THREE.Vector3[] = [];
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
-      const sMat = new THREE.SpriteMaterial({
-        map: this.orbTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.9,
-      });
-      const sp = new THREE.Sprite(sMat);
-      sp.scale.setScalar(0.36 * scaleBoost);
-      sp.position.y = 0.25;
-      grp.add(sp);
-      sparks.push(sp);
-      sparkVels.push(
-        new THREE.Vector3(
-          Math.cos(a) * 4.1 * scaleBoost,
-          1.8 + Math.random() * 1.9,
-          Math.sin(a) * 4.1 * scaleBoost,
-        ),
+    // Radial flame sparks emitted into shared pool
+    this._tmpPos.set(center.x, 0.3, center.z);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + Math.random() * 0.25;
+      this._tmpVel.set(
+        Math.cos(a) * (4.2 + Math.random() * 2.2) * scaleBoost,
+        1.8 + Math.random() * 2.4,
+        Math.sin(a) * (4.2 + Math.random() * 2.2) * scaleBoost,
       );
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'flame' : 'spark',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 2.8,
+        life: 0.45 + Math.random() * 0.2,
+        sizeStart: 0.46 * scaleBoost,
+        sizeEnd: 0.08,
+        colorStart: this.palette.coreHex,
+        colorEnd: this.palette.outerHex,
+        glow: 2.0,
+      });
     }
 
     grp.add(ring, core, silGroup);
@@ -1285,74 +1206,70 @@ export class PhoenixVfxSystem {
       silhouetteGroup: silGroup,
       silhouetteNodes: silNodes,
       core,
-      sparks,
-      sparkVels,
       age: 0,
       life: 0.68,
-      maxRadius: PHOENIX_WAVE_RADIUS * scaleBoost,
+      maxRadius: radius,
     });
   }
 
-  /**
-   * Rising golden/orange (or Dark Phoenix ember) gathering motes during the revival charge phase.
-   */
   public spawnRevivalChargeEmbers(worldCenter: THREE.Vector3): void {
-    let spawned = 0;
-    for (let i = 0; i < this.flightTrailPool.length && spawned < 18; i++) {
-      const p = this.flightTrailPool[i];
-      if (p.active) continue;
-      spawned++;
-      p.active = true;
-      p.age = 0;
-      p.life = 0.44 + Math.random() * 0.22;
-      const angle = (spawned / 18) * Math.PI * 2 + Math.random() * 0.35;
-      const rad = 0.45 + Math.random() * 0.55;
-      p.offset.set(
-        Math.cos(angle) * rad,
-        0.15 + Math.random() * 0.5,
-        Math.sin(angle) * rad,
+    for (let i = 0; i < 14; i++) {
+      const angle = (i / 14) * Math.PI * 2 + Math.random() * 0.35;
+      const rad = 0.45 + Math.random() * 0.6;
+      this._tmpPos.set(
+        worldCenter.x + Math.cos(angle) * rad,
+        worldCenter.y + 0.15 + Math.random() * 0.5,
+        worldCenter.z + Math.sin(angle) * rad,
       );
-      p.vel.set(
-        -Math.cos(angle) * 0.9,
-        1.45 + Math.random() * 0.9,
-        -Math.sin(angle) * 0.9,
+      this._tmpVel.set(
+        -Math.cos(angle) * 1.1,
+        1.65 + Math.random() * 1.1,
+        -Math.sin(angle) * 1.1,
       );
-      p.startScale = 0.38 + Math.random() * 0.18;
-      p.endScale = 0.1;
-      p.maxOpacity = 0.92;
-      p.sprite.position.copy(worldCenter).add(p.offset);
-      p.sprite.visible = true;
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'flame' : 'spark',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 1.5,
+        life: 0.44 + Math.random() * 0.22,
+        sizeStart: 0.38 + Math.random() * 0.16,
+        sizeEnd: 0.08,
+        colorStart: this.palette.coreHex,
+        colorEnd: this.palette.outerHex,
+        glow: 2.1,
+      });
     }
   }
 
-  /**
-   * Radiant rising Phoenix silhouette + twin shockwave rings upon completing Revival.
-   * Automatically uses Phoenix Force golden fire or Dark Phoenix deep orange/crimson embers.
-   */
   public spawnRevivalBurst(center: THREE.Vector3, forwardDir?: THREE.Vector3): void {
     const grp = new THREE.Group();
     grp.position.set(center.x, 0.05, center.z);
 
     const scaleBoost = 1.42;
 
+    this.impactPool.spawnShockRing(center, this.palette.coreHex, 0.55, 4.6, 1.75, 0.48, 2.2);
+    this.impactPool.spawnShockRing(center, this.palette.outerHex, 0.4, 3.6, 1.1, 0.58, 1.9);
+
     const ringMat = new THREE.MeshBasicMaterial({
-      color: this.palette.midHex,
+      color: new THREE.Color(this.palette.midHex).multiplyScalar(1.8),
       transparent: true,
       opacity: 0.95,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const ring = new THREE.Mesh(this.ringGeo, ringMat);
 
     const extraRings: THREE.Mesh[] = [];
     const secMat = new THREE.MeshBasicMaterial({
-      color: this.palette.coreHex,
+      color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.9),
       transparent: true,
       opacity: 0.85,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const secRing = new THREE.Mesh(this.thinWaveGeo, secMat);
     secRing.position.y = 0.72;
@@ -1362,10 +1279,12 @@ export class PhoenixVfxSystem {
 
     const coreMat = new THREE.SpriteMaterial({
       map: this.orbTex,
+      color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.6),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.98,
+      toneMapped: false,
     });
     const core = new THREE.Sprite(coreMat);
     core.position.y = 1.05;
@@ -1484,30 +1403,22 @@ export class PhoenixVfxSystem {
       }
     }
 
-    const sparks: THREE.Sprite[] = [];
-    const sparkVels: THREE.Vector3[] = [];
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2;
-      const sMat = new THREE.SpriteMaterial({
-        map: this.orbTex,
-        color: i % 2 === 0 ? this.palette.coreHex : this.palette.midHex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.95,
+    this._tmpPos.set(center.x, 0.35, center.z);
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      this._tmpVel.set(Math.cos(a) * 5.8, 2.2 + Math.random() * 2.8, Math.sin(a) * 5.8);
+      this.particlePool.emit({
+        sprite: i % 3 === 0 ? 'starburst' : 'flame',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 2.2,
+        life: 0.55,
+        sizeStart: 0.52,
+        sizeEnd: 0.08,
+        colorStart: this.palette.coreHex,
+        colorEnd: this.palette.outerHex,
+        glow: 2.15,
       });
-      const sp = new THREE.Sprite(sMat);
-      sp.scale.setScalar(0.42);
-      sp.position.y = 0.32;
-      grp.add(sp);
-      sparks.push(sp);
-      sparkVels.push(
-        new THREE.Vector3(
-          Math.cos(a) * 5.2,
-          2.1 + Math.random() * 2.2,
-          Math.sin(a) * 5.2,
-        ),
-      );
     }
 
     grp.add(ring, core, silGroup);
@@ -1521,8 +1432,6 @@ export class PhoenixVfxSystem {
       silhouetteGroup: silGroup,
       silhouetteNodes: silNodes,
       core,
-      sparks,
-      sparkVels,
       age: 0,
       life: 0.78,
       maxRadius: 4.2,
@@ -1541,20 +1450,20 @@ export class PhoenixVfxSystem {
     this.diveAimCoreGlow.scale.setScalar(2.4 * pulse);
   }
 
-  /**
-   * Distinctive Phoenix energy burst behind the character when launching diagonally upward.
-   */
   public spawnFlightDiveLaunchBurst(origin: THREE.Vector3, forwardDir: THREE.Vector3): void {
     const grp = new THREE.Group();
     grp.position.set(origin.x, origin.y + 0.9, origin.z);
 
+    this.impactPool.spawnShockRing(grp.position, this.palette.midHex, 0.45, 3.4, 1.15, 0.36, 2.0);
+
     const ringMat = new THREE.MeshBasicMaterial({
-      color: this.palette.midHex,
+      color: new THREE.Color(this.palette.midHex).multiplyScalar(1.75),
       transparent: true,
       opacity: 0.92,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const ring = new THREE.Mesh(this.ringGeo, ringMat);
     ring.rotation.x = Math.PI * 0.35;
@@ -1562,11 +1471,12 @@ export class PhoenixVfxSystem {
     const core = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
-        color: this.palette.coreHex,
+        color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.65),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         opacity: 0.96,
+        toneMapped: false,
       }),
     );
     core.scale.setScalar(2.8);
@@ -1597,30 +1507,25 @@ export class PhoenixVfxSystem {
       }
     }
 
-    const sparks: THREE.Sprite[] = [];
-    const sparkVels: THREE.Vector3[] = [];
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.flameTex,
-          color: i % 2 === 0 ? this.palette.coreHex : this.palette.midHex,
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          opacity: 0.92,
-        }),
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      this._tmpVel.set(
+        Math.cos(a) * 4.0 - forwardDir.x * 2.8,
+        -1.4 + Math.random() * 1.5,
+        Math.sin(a) * 4.0 - forwardDir.z * 2.8,
       );
-      sp.scale.setScalar(0.45);
-      grp.add(sp);
-      sparks.push(sp);
-      sparkVels.push(
-        new THREE.Vector3(
-          Math.cos(a) * 3.6 - forwardDir.x * 2.6,
-          -1.6 + Math.random() * 1.4,
-          Math.sin(a) * 3.6 - forwardDir.z * 2.6,
-        ),
-      );
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'flame' : 'spark',
+        pos: grp.position,
+        vel: this._tmpVel,
+        drag: 2.2,
+        life: 0.42,
+        sizeStart: 0.46,
+        sizeEnd: 0.08,
+        colorStart: this.palette.coreHex,
+        colorEnd: this.palette.outerHex,
+        glow: 2.0,
+      });
     }
 
     grp.add(ring, core, silGroup);
@@ -1633,30 +1538,29 @@ export class PhoenixVfxSystem {
       silhouetteGroup: silGroup,
       silhouetteNodes: silNodes,
       core,
-      sparks,
-      sparkVels,
       age: 0,
       life: 0.62,
       maxRadius: 3.4,
     });
   }
 
-  /**
-   * Powerful fiery impact explosion on the ground upon completing Phoenix Dive.
-   */
   public spawnPhoenixDiveExplosion(groundPos: THREE.Vector3): void {
     const grp = new THREE.Group();
     grp.position.set(groundPos.x, 0.06, groundPos.z);
 
+    this.impactPool.spawnShockRing(groundPos, this.palette.coreHex, 0.6, 5.6, 1.9, 0.48, 2.2);
+    this.impactPool.spawnShockRing(groundPos, this.palette.outerHex, 0.4, 4.4, 1.2, 0.56, 1.95);
+
     const ring = new THREE.Mesh(
       this.ringGeo,
       new THREE.MeshBasicMaterial({
-        color: this.palette.midHex,
+        color: new THREE.Color(this.palette.midHex).multiplyScalar(1.85),
         transparent: true,
         opacity: 0.96,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
 
@@ -1665,12 +1569,13 @@ export class PhoenixVfxSystem {
       const er = new THREE.Mesh(
         this.thinWaveGeo,
         new THREE.MeshBasicMaterial({
-          color: r === 0 ? this.palette.coreHex : this.palette.outerHex,
+          color: new THREE.Color(r === 0 ? this.palette.coreHex : this.palette.outerHex).multiplyScalar(1.75),
           transparent: true,
           opacity: 0.85,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          toneMapped: false,
         }),
       );
       er.position.y = 0.28 + r * 0.4;
@@ -1682,12 +1587,13 @@ export class PhoenixVfxSystem {
     const dome = new THREE.Mesh(
       this.domeGeo,
       new THREE.MeshBasicMaterial({
-        color: this.palette.midHex,
+        color: new THREE.Color(this.palette.midHex).multiplyScalar(1.4),
         transparent: true,
         opacity: 0.36,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     dome.position.y = 0.25;
@@ -1696,11 +1602,12 @@ export class PhoenixVfxSystem {
     const core = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.orbTex,
-        color: this.palette.coreHex,
+        color: new THREE.Color(this.palette.coreHex).multiplyScalar(1.7),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         opacity: 0.98,
+        toneMapped: false,
       }),
     );
     core.position.y = 1.05;
@@ -1729,31 +1636,23 @@ export class PhoenixVfxSystem {
       );
     }
 
-    const sparks: THREE.Sprite[] = [];
-    const sparkVels: THREE.Vector3[] = [];
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2;
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.flameTex,
-          color: i % 2 === 0 ? this.palette.coreHex : this.palette.outerHex,
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          opacity: 0.95,
-        }),
-      );
-      sp.position.y = 0.3;
-      sp.scale.setScalar(0.54);
-      grp.add(sp);
-      sparks.push(sp);
-      sparkVels.push(
-        new THREE.Vector3(
-          Math.cos(a) * (4.4 + Math.random() * 2.6),
-          2.2 + Math.random() * 2.8,
-          Math.sin(a) * (4.4 + Math.random() * 2.6),
-        ),
-      );
+    this._tmpPos.set(groundPos.x, groundPos.y + 0.3, groundPos.z);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const spd = 4.5 + Math.random() * 3.5;
+      this._tmpVel.set(Math.cos(a) * spd, 2.4 + Math.random() * 3.2, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i % 3 === 0 ? 'starburst' : 'flame',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 2.0,
+        life: 0.62,
+        sizeStart: 0.56,
+        sizeEnd: 0.08,
+        colorStart: this.palette.coreHex,
+        colorEnd: this.palette.outerHex,
+        glow: 2.15,
+      });
     }
 
     grp.add(ring, dome, core, silGroup);
@@ -1768,34 +1667,38 @@ export class PhoenixVfxSystem {
       silhouetteGroup: silGroup,
       silhouetteNodes: silNodes,
       core,
-      sparks,
-      sparkVels,
       age: 0,
       life: 0.88,
       maxRadius: 5.4,
     });
   }
 
-  /**
-   * Radial telekinetic shockwave originating from Phoenix upon completing Pain Infliction.
-   */
   public spawnTelekineticShockwave(phoenixCenter: THREE.Vector3): void {
     const grp = new THREE.Group();
     grp.position.set(phoenixCenter.x, phoenixCenter.y + 0.14, phoenixCenter.z);
 
     const isWhitePhoenix = this.variant === 'white-phoenix';
-    // 1. Primary ground air-distortion shockwave ring
+    this.impactPool.spawnShockRing(
+      phoenixCenter,
+      isWhitePhoenix ? '#FFFFFF' : '#F2CBFF',
+      0.5,
+      PAIN_INFLICTION_EXPLOSION_RADIUS * 1.08,
+      1.3,
+      0.42,
+      2.0,
+    );
+
     const ringMat = new THREE.MeshBasicMaterial({
-      color: isWhitePhoenix ? 0xffffff : 0xdff6ff,
+      color: new THREE.Color(isWhitePhoenix ? 0xffffff : 0xdff6ff).multiplyScalar(1.6),
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const ring = new THREE.Mesh(this.thinWaveGeo, ringMat);
 
-    // 2. Two tilted translucent iridescent wave rings expanding around Phoenix
     const extraRings: THREE.Mesh[] = [];
     const tilts: Array<[number, number, number, number]> = isWhitePhoenix
       ? [
@@ -1808,12 +1711,13 @@ export class PhoenixVfxSystem {
         ];
     for (const [rx, ry, rz, colorHex] of tilts) {
       const mMat = new THREE.MeshBasicMaterial({
-        color: colorHex,
+        color: new THREE.Color(colorHex).multiplyScalar(1.55),
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.6,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const mRing = new THREE.Mesh(this.thinWaveGeo, mMat);
       mRing.position.y = 0.72;
@@ -1822,64 +1726,57 @@ export class PhoenixVfxSystem {
       extraRings.push(mRing);
     }
 
-    // 3. Airy nearly-transparent expanding telekinetic pressure dome
     const domeMat = new THREE.MeshBasicMaterial({
-      color: isWhitePhoenix ? 0xf2f8ff : 0xd8f0ff,
+      color: new THREE.Color(isWhitePhoenix ? 0xf2f8ff : 0xd8f0ff).multiplyScalar(1.35),
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.28,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const dome = new THREE.Mesh(this.domeGeo, domeMat);
     dome.position.y = 0.65;
     dome.scale.setScalar(0.4);
 
-    // 4. Soft shimmering center wave halo
     const coreMat = new THREE.SpriteMaterial({
       map: isWhitePhoenix ? this.orbTex : this.waveHaloTex,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.78,
+      opacity: 0.84,
+      toneMapped: false,
     });
     const core = new THREE.Sprite(coreMat);
     core.position.y = 0.8;
     core.scale.setScalar(3.0);
 
-    // 5. Radial telekinetic wind motes pushing outward in all directions
-    const sparks: THREE.Sprite[] = [];
-    const sparkVels: THREE.Vector3[] = [];
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      const sMat = new THREE.SpriteMaterial({
-        map: isWhitePhoenix ? this.orbTex : this.waveHaloTex,
-        color: isWhitePhoenix
-          ? i % 2 === 0
-            ? 0xffffff
-            : 0xd8ecff
-          : i % 3 === 0
-            ? 0xc2f6ff
-            : i % 3 === 1
-              ? 0xf5c8ff
-              : 0xffe6b8,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.75,
+    this._tmpPos.set(phoenixCenter.x, phoenixCenter.y + 0.75, phoenixCenter.z);
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      this._tmpVel.set(Math.cos(a) * 9.2, 0.4 + Math.random() * 1.4, Math.sin(a) * 9.2);
+      const col = isWhitePhoenix
+        ? i % 2 === 0
+          ? 0xffffff
+          : 0xd8ecff
+        : i % 3 === 0
+          ? 0xc2f6ff
+          : i % 3 === 1
+            ? 0xf5c8ff
+            : 0xffe6b8;
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'diamond' : 'aura',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 2.6,
+        life: 0.48,
+        sizeStart: 0.5,
+        sizeEnd: 0.08,
+        colorStart: col,
+        colorEnd: 0xffffff,
+        glow: 1.9,
+        velocityStretch: 0.05,
       });
-      const sp = new THREE.Sprite(sMat);
-      sp.scale.setScalar(0.55);
-      sp.position.y = 0.75;
-      grp.add(sp);
-      sparks.push(sp);
-      sparkVels.push(
-        new THREE.Vector3(
-          Math.cos(a) * 8.6,
-          0.4 + Math.random() * 1.1,
-          Math.sin(a) * 8.6,
-        ),
-      );
     }
 
     grp.add(ring, dome, core);
@@ -1892,18 +1789,12 @@ export class PhoenixVfxSystem {
       extraRings,
       dome,
       core,
-      sparks,
-      sparkVels,
       age: 0,
       life: 0.56,
       maxRadius: PAIN_INFLICTION_EXPLOSION_RADIUS,
     });
   }
 
-  /**
-   * Renders thin, nearly transparent iridescent telekinetic waves around the heads
-   * of BOTH Phoenix and the target (NO connecting beam).
-   */
   public updatePainTelekinetic(
     active: boolean,
     playerHeadWorld: THREE.Vector3 | null,
@@ -1913,6 +1804,7 @@ export class PhoenixVfxSystem {
     if (!active || !playerHeadWorld || !targetHeadWorld) {
       this.painPlayerHeadGroup.visible = false;
       this.painTargetHeadGroup.visible = false;
+      this.painMoteAccum = 0;
       return;
     }
 
@@ -1935,11 +1827,11 @@ export class PhoenixVfxSystem {
       if (isWhitePhoenix) {
         this._tmpColor.setHex(i % 2 === 0 ? 0xffffff : 0xdff0ff);
       } else {
-        this._tmpColor.setHSL(hueBase, 0.58, 0.8);
+        this._tmpColor.setHSL(hueBase, 0.65, 0.8);
       }
       const pMat = pr.material as THREE.MeshBasicMaterial;
-      pMat.color.copy(this._tmpColor);
-      pMat.opacity = 0.22 + Math.sin(this.painTime * 6 + i) * 0.06;
+      pMat.color.copy(this._tmpColor).multiplyScalar(1.6);
+      pMat.opacity = 0.28 + Math.sin(this.painTime * 6 + i) * 0.07;
 
       const tScale = 1.05 + Math.cos(this.painTime * 8.4 + i * 2.1) * 0.14;
       tr.scale.setScalar(tScale);
@@ -1947,27 +1839,46 @@ export class PhoenixVfxSystem {
       if (isWhitePhoenix) {
         this._tmpColor.setHex(i % 2 === 0 ? 0xf0f7ff : 0xffffff);
       } else {
-        this._tmpColor.setHSL((hueBase + 0.18) % 1, 0.62, 0.78);
+        this._tmpColor.setHSL((hueBase + 0.18) % 1, 0.68, 0.78);
       }
       const tMat = tr.material as THREE.MeshBasicMaterial;
-      tMat.color.copy(this._tmpColor);
-      tMat.opacity = 0.25 + Math.cos(this.painTime * 6.5 + i) * 0.07;
+      tMat.color.copy(this._tmpColor).multiplyScalar(1.65);
+      tMat.opacity = 0.32 + Math.cos(this.painTime * 6.5 + i) * 0.08;
     }
 
     const pHaloMat = this.painPlayerHalo.material as THREE.SpriteMaterial;
     pHaloMat.rotation = this.painTime * 2.2;
-    pHaloMat.opacity = 0.2 + Math.sin(this.painTime * 5.2) * 0.05;
+    pHaloMat.opacity = 0.24 + Math.sin(this.painTime * 5.2) * 0.05;
 
     const tHaloMat = this.painTargetHalo.material as THREE.SpriteMaterial;
     tHaloMat.rotation = -this.painTime * 2.6;
-    tHaloMat.opacity = 0.24 + Math.cos(this.painTime * 5.8) * 0.06;
+    tHaloMat.opacity = 0.28 + Math.cos(this.painTime * 5.8) * 0.06;
+
+    // Subtle psychic sparkles around target head
+    this.painMoteAccum += Math.min(dt, 0.05) * 18;
+    while (this.painMoteAccum >= 1) {
+      this.painMoteAccum -= 1;
+      const a = Math.random() * Math.PI * 2;
+      this._tmpPos.set(
+        targetHeadWorld.x + Math.cos(a) * 0.42,
+        targetHeadWorld.y + (Math.random() - 0.5) * 0.3,
+        targetHeadWorld.z + Math.sin(a) * 0.42,
+      );
+      this._tmpVel.set(Math.cos(a) * 0.6, 0.65, Math.sin(a) * 0.6);
+      this.particlePool.emit({
+        sprite: 'diamond',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        life: 0.3,
+        sizeStart: 0.14,
+        sizeEnd: 0.03,
+        colorStart: isWhitePhoenix ? '#FFFFFF' : '#F4CCFF',
+        colorEnd: '#B8F4FF',
+        glow: 1.8,
+      });
+    }
   }
 
-  /**
-   * Controls Phoenix Force / Dark Phoenix Special Revival sequence:
-   * - 'rising': bright fire sphere rises vertically leaving a flame trail
-   * - 'manifest': sphere vanishes and an enormous animated Phoenix silhouette fills the sky for 4.0s
-   */
   public updateSpecialRevival(
     dt: number,
     phase: 'none' | 'rising' | 'manifest',
@@ -1980,7 +1891,6 @@ export class PhoenixVfxSystem {
     const safeDt = Math.min(dt, 0.05);
     this.revivalTime += safeDt;
 
-    // 1. Update active fire trail particles
     if (phase === 'rising' && spherePos) {
       this.revivalSphereGroup.visible = true;
       this.revivalSphereGroup.position.copy(spherePos);
@@ -1988,58 +1898,36 @@ export class PhoenixVfxSystem {
       this.revivalSphereGroup.scale.setScalar(pulse);
       this.revivalSphereGlow.material.rotation = this.revivalTime * 4;
 
-      this.revivalTrailAccum += safeDt;
-      while (this.revivalTrailAccum >= 0.022) {
-        this.revivalTrailAccum -= 0.022;
-        let p: FireParticle | null = null;
-        for (let idx = 0; idx < this.revivalTrailPool.length; idx++) {
-          if (!this.revivalTrailPool[idx].active) {
-            p = this.revivalTrailPool[idx];
-            break;
-          }
-        }
-        if (p) {
-          p.active = true;
-          p.age = 0;
-          p.life = 0.48 + Math.random() * 0.22;
-          p.sprite.position.set(
-            spherePos.x + (Math.random() - 0.5) * 0.24,
-            spherePos.y - 0.15,
-            spherePos.z + (Math.random() - 0.5) * 0.24,
-          );
-          p.vel.set(
-            (Math.random() - 0.5) * 0.45,
-            -1.4 - Math.random() * 1.1,
-            (Math.random() - 0.5) * 0.45,
-          );
-          p.startScale = 0.85 + Math.random() * 0.35;
-          p.endScale = 0.14;
-          p.maxOpacity = 0.92;
-          p.sprite.visible = true;
-        }
+      this.revivalTrailAccum += safeDt * 42;
+      while (this.revivalTrailAccum >= 1) {
+        this.revivalTrailAccum -= 1;
+        this._tmpPos.set(
+          spherePos.x + (Math.random() - 0.5) * 0.28,
+          spherePos.y - 0.15,
+          spherePos.z + (Math.random() - 0.5) * 0.28,
+        );
+        this._tmpVel.set(
+          (Math.random() - 0.5) * 0.6,
+          -1.6 - Math.random() * 1.2,
+          (Math.random() - 0.5) * 0.6,
+        );
+        this.particlePool.emit({
+          sprite: Math.random() > 0.35 ? 'flame' : 'spark',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          life: 0.48 + Math.random() * 0.2,
+          sizeStart: 0.72 + Math.random() * 0.25,
+          sizeEnd: 0.12,
+          colorStart: this.palette.coreHex,
+          colorEnd: this.palette.outerHex,
+          glow: 2.05,
+        });
       }
     } else {
       this.revivalSphereGroup.visible = false;
       this.revivalTrailAccum = 0;
     }
 
-    for (let i = 0; i < this.revivalTrailPool.length; i++) {
-      const p = this.revivalTrailPool[i];
-      if (!p.active) continue;
-      p.age += safeDt;
-      if (p.age >= p.life) {
-        p.active = false;
-        p.sprite.visible = false;
-        continue;
-      }
-      const t = p.age / p.life;
-      p.sprite.position.addScaledVector(p.vel, safeDt);
-      p.sprite.scale.setScalar(THREE.MathUtils.lerp(p.startScale, p.endScale, t));
-      (p.sprite.material as THREE.SpriteMaterial).opacity =
-        p.maxOpacity * Math.sin(t * Math.PI);
-    }
-
-    // 2. Giant animated Phoenix silhouette visible throughout the 4.0s anchor phase
     if (phase === 'manifest' && anchorPos) {
       this.revivalBirdGroup.visible = true;
       this.revivalBirdGroup.position.copy(anchorPos);
@@ -2079,8 +1967,32 @@ export class PhoenixVfxSystem {
         (node.sprite.material as THREE.SpriteMaterial).opacity =
           node.maxOpacity * envelope;
       }
+
+      // Shed ambient embers from massive silhouette
+      this.revivalAmbientAccum += safeDt * 24;
+      while (this.revivalAmbientAccum >= 1) {
+        this.revivalAmbientAccum -= 1;
+        this._tmpPos.set(
+          anchorPos.x + (Math.random() - 0.5) * 6.5,
+          anchorPos.y + Math.random() * 2.8,
+          anchorPos.z + (Math.random() - 0.5) * 3.0,
+        );
+        this._tmpVel.set((Math.random() - 0.5) * 1.4, 1.8 + Math.random() * 1.4, (Math.random() - 0.5) * 1.4);
+        this.particlePool.emit({
+          sprite: 'spark',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          life: 0.52,
+          sizeStart: 0.28,
+          sizeEnd: 0.05,
+          colorStart: this.palette.coreHex,
+          colorEnd: this.palette.outerHex,
+          glow: 2.0,
+        });
+      }
     } else {
       this.revivalBirdGroup.visible = false;
+      this.revivalAmbientAccum = 0;
     }
   }
 
@@ -2093,60 +2005,37 @@ export class PhoenixVfxSystem {
   ): void {
     const safeDt = Math.min(dt, 0.05);
 
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
     // 1. Flight fiery ember trails
     if (flightActive) {
-      this.flightEmitAccum += safeDt;
-      while (this.flightEmitAccum >= 0.036) {
-        this.flightEmitAccum -= 0.036;
-        let p: FireParticle | null = null;
-        for (let idx = 0; idx < this.flightTrailPool.length; idx++) {
-          if (!this.flightTrailPool[idx].active) {
-            p = this.flightTrailPool[idx];
-            break;
-          }
-        }
-        if (p) {
-          p.active = true;
-          p.age = 0;
-          p.life = 0.55 + Math.random() * 0.24;
-          const angle = Math.random() * Math.PI * 2;
-          const rad = 0.18 + Math.random() * 0.36;
-          p.offset.set(
-            Math.cos(angle) * rad,
-            0.35 + Math.random() * 0.88,
-            Math.sin(angle) * rad,
-          );
-          p.vel.set(
-            Math.cos(angle) * 0.28,
-            0.35 + Math.random() * 0.45,
-            Math.sin(angle) * 0.28,
-          );
-          p.startScale = 0.32 + Math.random() * 0.2;
-          p.endScale = 0.08;
-          p.maxOpacity = 0.82;
-          p.sprite.position.copy(playerPos).add(p.offset);
-          p.sprite.visible = true;
-        }
+      this.flightEmitAccum += safeDt * 30;
+      while (this.flightEmitAccum >= 1) {
+        this.flightEmitAccum -= 1;
+        const angle = Math.random() * Math.PI * 2;
+        const rad = 0.18 + Math.random() * 0.42;
+        this._tmpPos.set(
+          playerPos.x + Math.cos(angle) * rad,
+          playerPos.y + 0.35 + Math.random() * 0.9,
+          playerPos.z + Math.sin(angle) * rad,
+        );
+        this._tmpVel.set(Math.cos(angle) * 0.35, 0.55 + Math.random() * 0.65, Math.sin(angle) * 0.35);
+        this.particlePool.emit({
+          sprite: Math.random() > 0.45 ? 'flame' : 'spark',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          drag: 1.8,
+          life: 0.48 + Math.random() * 0.2,
+          sizeStart: 0.34 + Math.random() * 0.16,
+          sizeEnd: 0.06,
+          colorStart: this.palette.coreHex,
+          colorEnd: this.palette.outerHex,
+          glow: 1.95,
+        });
       }
     } else {
       this.flightEmitAccum = 0;
-    }
-
-    for (let i = 0; i < this.flightTrailPool.length; i++) {
-      const p = this.flightTrailPool[i];
-      if (!p.active) continue;
-      p.age += safeDt;
-      if (p.age >= p.life) {
-        p.active = false;
-        p.sprite.visible = false;
-        continue;
-      }
-      const t = p.age / p.life;
-      p.offset.addScaledVector(p.vel, safeDt);
-      p.sprite.position.copy(playerPos).add(p.offset);
-      p.sprite.scale.setScalar(THREE.MathUtils.lerp(p.startScale, p.endScale, t));
-      (p.sprite.material as THREE.SpriteMaterial).opacity =
-        p.maxOpacity * Math.sin(t * Math.PI);
     }
 
     // 2. Phoenix Fireballs
@@ -2154,13 +2043,28 @@ export class PhoenixVfxSystem {
       const fb = this.fireballs[i];
       fb.age += safeDt;
       fb.group.position.addScaledVector(fb.vel, safeDt);
+      fb.trail.update(safeDt, true, fb.group.position);
 
-      for (let t = fb.trailPositions.length - 1; t > 0; t--) {
-        fb.trailPositions[t].lerp(fb.trailPositions[t - 1], 0.6);
-        fb.trailSprites[t].position.copy(fb.trailPositions[t]);
+      fb.emberAccum += safeDt * 30;
+      while (fb.emberAccum >= 1) {
+        fb.emberAccum -= 1;
+        this._tmpVel.set(
+          (Math.random() - 0.5) * 2.2,
+          0.6 + Math.random() * 1.4,
+          (Math.random() - 0.5) * 2.2,
+        );
+        this.particlePool.emit({
+          sprite: 'flame',
+          pos: fb.group.position,
+          vel: this._tmpVel,
+          life: 0.28,
+          sizeStart: 0.26,
+          sizeEnd: 0.04,
+          colorStart: this.palette.coreHex,
+          colorEnd: this.palette.outerHex,
+          glow: 2.0,
+        });
       }
-      fb.trailPositions[0].copy(fb.group.position);
-      fb.trailSprites[0].position.copy(fb.group.position);
 
       let collided = fb.age >= fb.maxAge || fb.group.position.y <= 0.08;
       if (!collided) {
@@ -2200,18 +2104,18 @@ export class PhoenixVfxSystem {
 
       exp.ring.scale.setScalar(radiusNow);
       (exp.ring.material as THREE.MeshBasicMaterial).opacity =
-        (exp.kind === 'telekinetic-blast' ? 0.62 : 0.88) * fade;
+        (exp.kind === 'telekinetic-blast' ? 0.68 : 0.9) * fade;
 
       exp.core.scale.setScalar(
         (exp.kind === 'telekinetic-blast' ? 3.2 : exp.kind === 'wave' ? 2.5 : 0.85) *
           (1 - t * 0.45),
       );
       (exp.core.material as THREE.SpriteMaterial).opacity =
-        (exp.kind === 'telekinetic-blast' ? 0.65 : 0.9) * fade;
+        (exp.kind === 'telekinetic-blast' ? 0.72 : 0.92) * fade;
 
       if (exp.dome) {
         exp.dome.scale.setScalar(radiusNow);
-        (exp.dome.material as THREE.MeshBasicMaterial).opacity = 0.2 * fade * fade;
+        (exp.dome.material as THREE.MeshBasicMaterial).opacity = 0.24 * fade * fade;
       }
 
       if (exp.extraRings) {
@@ -2219,7 +2123,7 @@ export class PhoenixVfxSystem {
           const er = exp.extraRings[r];
           er.scale.setScalar(radiusNow * (0.9 + r * 0.08));
           er.rotation.z += safeDt * (2.6 - r * 1.4);
-          (er.material as THREE.MeshBasicMaterial).opacity = 0.48 * fade;
+          (er.material as THREE.MeshBasicMaterial).opacity = 0.52 * fade;
         }
       }
 
@@ -2247,16 +2151,6 @@ export class PhoenixVfxSystem {
         }
       }
 
-      for (let s = 0; s < exp.sparks.length; s++) {
-        exp.sparks[s].position.addScaledVector(exp.sparkVels[s], safeDt);
-        exp.sparkVels[s].multiplyScalar(Math.exp(-3.4 * safeDt));
-        exp.sparks[s].scale.setScalar(
-          (exp.kind === 'telekinetic-blast' ? 0.52 : 0.36) * (1 - t * 0.55),
-        );
-        (exp.sparks[s].material as THREE.SpriteMaterial).opacity =
-          (exp.kind === 'telekinetic-blast' ? 0.72 : 0.92) * fade;
-      }
-
       if (exp.age >= exp.life) {
         this.removeExplosion(i);
       }
@@ -2271,10 +2165,8 @@ export class PhoenixVfxSystem {
       }
     });
     this.group.remove(fb.group);
-    for (const ts of fb.trailSprites) {
-      (ts.material as THREE.Material).dispose();
-      this.group.remove(ts);
-    }
+    this.group.remove(fb.trail.mesh);
+    fb.trail.dispose();
     this.fireballs.splice(idx, 1);
   }
 
@@ -2295,26 +2187,16 @@ export class PhoenixVfxSystem {
     this.revivalSphereGroup.visible = false;
     this.revivalBirdGroup.visible = false;
     this.diveAimGroup.visible = false;
-    for (const p of this.revivalTrailPool) {
-      p.active = false;
-      p.sprite.visible = false;
-    }
+    this.particlePool.clear();
+    this.impactPool.clear();
     for (let i = this.fireballs.length - 1; i >= 0; i--) this.removeFireball(i);
     for (let i = this.explosions.length - 1; i >= 0; i--) this.removeExplosion(i);
-    for (const p of this.flightTrailPool) {
-      p.active = false;
-      p.sprite.visible = false;
-    }
   }
 
   public dispose(): void {
     this.clearActiveEffects();
-    for (const p of this.flightTrailPool) {
-      (p.sprite.material as THREE.Material).dispose();
-    }
-    for (const p of this.revivalTrailPool) {
-      (p.sprite.material as THREE.Material).dispose();
-    }
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.diveAimGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
         obj.geometry?.dispose?.();

@@ -2,61 +2,37 @@ import * as THREE from 'three';
 import { getGroundSurfaceY, hasLineOfSight } from './physics';
 import { buildVibraniumShieldGroup, VibraniumShieldRig } from './vibraniumShield';
 import type { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 export type CapShieldThrowPhase = 'idle' | 'to-first' | 'to-second' | 'returning';
-
-interface ShieldShockwave {
-  ring: THREE.Mesh;
-  ringMat: THREE.MeshBasicMaterial;
-  core: THREE.Mesh;
-  coreMat: THREE.MeshBasicMaterial;
-  age: number;
-  maxAge: number;
-  maxScale: number;
-}
-
-interface KineticSpark {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  vel: THREE.Vector3;
-  age: number;
-  maxAge: number;
-}
-
-const TRAIL_SEGMENTS = 18;
 
 /**
  * Captain America Visual Effects & Vibranium Shield Projectile System:
  * 1. Spinning Vibranium shield projectile (throw -> ricochet curve to 2nd target -> return -> catch)
- * 2. Concentric kinetic impact shockwaves & sparks (Shield Throw & 3-hit Shield Combo)
- * 3. Forward Shield Charge aerodynamic wake barrier & dust sparks
+ *    with crisp kinetic RobloxTrail wake
+ * 2. Concentric kinetic impact shockwaves, stylized melee slash arcs & patriotic ricochet sparks
+ * 3. Forward Shield Charge aerodynamic wake barrier & slipstream sparks
  */
 export class CaptainAmericaVfxSystem {
   public readonly group = new THREE.Group();
+
+  private readonly particlePool = new RobloxParticlePool(220, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(12, 14);
 
   private readonly shieldRig: VibraniumShieldRig;
   private readonly shieldWrapper = new THREE.Group();
   private readonly shieldHalo: THREE.Mesh;
   private readonly shieldHaloMat: THREE.MeshBasicMaterial;
-
-  // Ribbon/line wake behind spinning thrown shield
-  private readonly trailPoints: THREE.Vector3[] = [];
-  private readonly trailPositions = new Float32Array(TRAIL_SEGMENTS * 3);
-  private readonly trailGeo: THREE.BufferGeometry;
-  private readonly trailMat: THREE.LineBasicMaterial;
-  private readonly trailLine: THREE.Line;
+  private readonly shieldTrail: RobloxTrail;
 
   // Shield Charge forward kinetic shock-arc
   private readonly chargeArcGroup = new THREE.Group();
   private readonly chargeArcMat: THREE.MeshBasicMaterial;
   private readonly chargeRimMat: THREE.MeshBasicMaterial;
-
-  private readonly shockwaves: ShieldShockwave[] = [];
-  private readonly sparks: KineticSpark[] = [];
-
-  private readonly ringGeo = new THREE.RingGeometry(0.4, 0.72, 28);
-  private readonly sphereGeo = new THREE.SphereGeometry(0.32, 12, 10);
-  private readonly sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.22);
 
   // Throw state
   private throwPhase: CapShieldThrowPhase = 'idle';
@@ -74,26 +50,33 @@ export class CaptainAmericaVfxSystem {
   private curveDur = 0.28;
 
   private chargeSparkAccum = 0;
+  private throwSparkAccum = 0;
   private time = 0;
 
   private readonly _tmpA = new THREE.Vector3();
   private readonly _tmpB = new THREE.Vector3();
   private readonly _tmpC = new THREE.Vector3();
   private readonly _tmpD = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpAccel = new THREE.Vector3();
+  private readonly _tmpRot = new THREE.Euler();
 
   constructor() {
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
+
     this.shieldRig = buildVibraniumShieldGroup(1.06);
     // Orient shield horizontally like a flying discus spinning around Y
     this.shieldRig.group.rotation.x = -Math.PI * 0.5;
     this.shieldWrapper.add(this.shieldRig.group);
 
     this.shieldHaloMat = new THREE.MeshBasicMaterial({
-      color: '#93D5FF',
+      color: new THREE.Color('#93D5FF').multiplyScalar(1.85),
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.44,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     this.shieldHalo = new THREE.Mesh(
       new THREE.RingGeometry(0.35, 0.48, 28),
@@ -104,42 +87,36 @@ export class CaptainAmericaVfxSystem {
     this.shieldWrapper.visible = false;
     this.group.add(this.shieldWrapper);
 
-    for (let i = 0; i < TRAIL_SEGMENTS; i++) {
-      this.trailPoints.push(new THREE.Vector3());
-    }
-    this.trailGeo = new THREE.BufferGeometry();
-    this.trailGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(this.trailPositions, 3),
-    );
-    this.trailMat = new THREE.LineBasicMaterial({
-      color: '#BAE6FD',
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    this.shieldTrail = new RobloxTrail({
+      maxPoints: 20,
+      width: 0.36,
+      colorStart: '#FFFFFF',
+      colorEnd: '#3B82F6',
+      glow: 2.0,
+      opacity: 0.9,
+      lifetime: 0.3,
+      texture: 'energy',
     });
-    this.trailLine = new THREE.Line(this.trailGeo, this.trailMat);
-    this.trailLine.visible = false;
-    this.trailLine.frustumCulled = false;
-    this.group.add(this.trailLine);
+    this.group.add(this.shieldTrail.mesh);
 
     // Shield Charge forward kinetic shock-cone
     this.chargeArcMat = new THREE.MeshBasicMaterial({
-      color: '#60A5FA',
+      color: new THREE.Color('#60A5FA').multiplyScalar(1.65),
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.38,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     this.chargeRimMat = new THREE.MeshBasicMaterial({
-      color: '#E0F2FE',
+      color: new THREE.Color('#E0F2FE').multiplyScalar(1.95),
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     const coneMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 1.08, 1.35, 20, 1, true),
@@ -172,6 +149,7 @@ export class CaptainAmericaVfxSystem {
   ): void {
     this.throwPhase = 'to-first';
     this.throwElapsed = 0;
+    this.throwSparkAccum = 0;
     this.shieldPos.copy(startPos);
     this.shieldPrevPos.copy(startPos);
     this.firstTargetId = targetId;
@@ -186,84 +164,53 @@ export class CaptainAmericaVfxSystem {
       this.shieldDir.normalize();
     }
 
-    for (let i = 0; i < TRAIL_SEGMENTS; i++) {
-      this.trailPoints[i].copy(startPos);
-      this.trailPositions[i * 3] = startPos.x;
-      this.trailPositions[i * 3 + 1] = startPos.y;
-      this.trailPositions[i * 3 + 2] = startPos.z;
-    }
-    this.trailGeo.attributes.position.needsUpdate = true;
+    this.shieldTrail.reset(startPos);
     this.shieldWrapper.position.copy(startPos);
     this.shieldWrapper.visible = true;
-    this.trailLine.visible = true;
+    this.impactPool.spawnShockRing(startPos, '#93C5FD', 0.2, 1.25, 0.65, 0.2, 1.85, this.shieldDir);
   }
 
   public spawnShockwave(pos: THREE.Vector3, colorHex = '#93C5FD', maxScale = 2.4): void {
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
-    ring.position.copy(pos);
-    ring.rotation.x = -Math.PI * 0.5;
-    ring.scale.setScalar(0.45);
-    this.group.add(ring);
-
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: '#FFFFFF',
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(this.sphereGeo, coreMat);
-    core.position.copy(pos);
-    core.scale.setScalar(0.5);
-    this.group.add(core);
-
-    this.shockwaves.push({
-      ring,
-      ringMat,
-      core,
-      coreMat,
-      age: 0,
-      maxAge: 0.34,
-      maxScale,
+    this.impactPool.spawnShockRing(pos, colorHex, 0.35, maxScale, 1.05, 0.34, 2.0);
+    this.impactPool.spawnShockRing(pos, '#FFFFFF', 0.25, maxScale * 0.62, 0.7, 0.24, 2.15);
+    this._tmpVel.set(0, 0, 0);
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos,
+      vel: this._tmpVel,
+      life: 0.2,
+      sizeStart: 0.75,
+      sizeEnd: maxScale * 0.85,
+      colorStart: '#FFFFFF',
+      colorEnd: colorHex,
+      glow: 2.2,
     });
   }
 
   public spawnSparks(pos: THREE.Vector3, count: number, colorHex = '#E0F2FE', speed = 8.5): void {
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? '#EF4444' : colorHex,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.copy(pos);
       const theta = Math.random() * Math.PI * 2;
       const phi = (Math.random() - 0.3) * Math.PI * 0.65;
       const spd = speed * (0.55 + Math.random() * 0.7);
-      const vel = new THREE.Vector3(
+      this._tmpVel.set(
         Math.cos(theta) * Math.cos(phi) * spd,
         Math.sin(phi) * spd + 1.8,
         Math.sin(theta) * Math.cos(phi) * spd,
       );
-      this._tmpA.copy(pos).add(vel);
-      mesh.lookAt(this._tmpA);
-      this.group.add(mesh);
-      this.sparks.push({
-        mesh,
-        mat,
-        vel,
-        age: 0,
-        maxAge: 0.22 + Math.random() * 0.16,
+      const col = i % 4 === 0 ? '#EF4444' : i % 4 === 1 ? '#3B82F6' : colorHex;
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'spark' : 'diamond',
+        pos,
+        vel: this._tmpVel,
+        accel: this._tmpAccel.set(0, -14, 0),
+        drag: 1.5,
+        life: 0.24 + Math.random() * 0.16,
+        sizeStart: 0.24,
+        sizeEnd: 0.04,
+        colorStart: '#FFFFFF',
+        colorEnd: col,
+        glow: 2.05,
+        velocityStretch: 0.07,
       });
     }
   }
@@ -271,6 +218,20 @@ export class CaptainAmericaVfxSystem {
   public spawnComboStrike(pos: THREE.Vector3, forward: THREE.Vector3, isFinisher: boolean): void {
     this._tmpB.copy(pos).addScaledVector(forward, 0.85);
     this._tmpB.y += 1.05;
+
+    const yaw = Math.atan2(forward.x, forward.z);
+    this._tmpRot.set(0.18, yaw + Math.PI, isFinisher ? 0.42 : -0.32);
+    this.impactPool.spawnSlash(
+      this._tmpB,
+      this._tmpRot,
+      isFinisher ? '#FFFFFF' : '#93C5FD',
+      0.55,
+      isFinisher ? 2.6 : 1.75,
+      0.22,
+      isFinisher ? 11.5 : -10,
+      2.05,
+    );
+
     this.spawnShockwave(
       this._tmpB,
       isFinisher ? '#60A5FA' : '#BAE6FD',
@@ -292,6 +253,9 @@ export class CaptainAmericaVfxSystem {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
 
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
     // 1. Update Shield Charge Kinetic Barrier & Wake Sparks
     if (chargeActive) {
       this.chargeArcGroup.visible = true;
@@ -305,17 +269,17 @@ export class CaptainAmericaVfxSystem {
       this.chargeArcGroup.rotation.set(0, playerYaw, 0);
       const pulse = 0.94 + Math.sin(this.time * 24) * 0.07;
       this.chargeArcGroup.scale.setScalar(pulse);
-      this.chargeArcMat.opacity = 0.28 + Math.sin(this.time * 20) * 0.08;
+      this.chargeArcMat.opacity = 0.34 + Math.sin(this.time * 20) * 0.08;
 
       this.chargeSparkAccum += safeDt;
-      if (this.chargeSparkAccum >= 0.055) {
+      if (this.chargeSparkAccum >= 0.045) {
         this.chargeSparkAccum = 0;
         this._tmpC.set(
           playerPos.x + (Math.random() - 0.5) * 0.9,
           playerPos.y + 0.35 + Math.random() * 0.9,
           playerPos.z + (Math.random() - 0.5) * 0.9,
         );
-        this.spawnSparks(this._tmpC, 2, '#93C5FD', 4.5);
+        this.spawnSparks(this._tmpC, 2, '#93C5FD', 4.8);
       }
     } else {
       this.chargeArcGroup.visible = false;
@@ -349,7 +313,6 @@ export class CaptainAmericaVfxSystem {
         const stepDist = Math.min(dist, speed * safeDt);
         this.shieldPos.addScaledVector(this.shieldDir, stepDist);
 
-        // Check probe impact
         let hitProbe: CombatTargetProbe | null = null;
         for (let i = 0; i < targetProbes.length; i++) {
           const p = targetProbes[i];
@@ -375,7 +338,6 @@ export class CaptainAmericaVfxSystem {
           this.spawnSparks(this.shieldPos, 14, '#FFFFFF', 10.5);
           onShieldHit(hitProbe.id, this.shieldDir, this.shieldPos);
 
-          // Look for second nearby enemy to ricochet/curve toward
           let second: CombatTargetProbe | null = null;
           let bestDistSq = 12.5 * 12.5;
           for (let i = 0; i < targetProbes.length; i++) {
@@ -436,7 +398,6 @@ export class CaptainAmericaVfxSystem {
         } else {
           this.curveT = Math.min(1, this.curveT + safeDt / Math.max(0.08, this.curveDur));
           const omt = 1 - this.curveT;
-          // Quadratic Bezier curve smoothly curving into 2nd target
           this.shieldPos.set(
             omt * omt * this.curveStart.x + 2 * omt * this.curveT * this.curveCtrl.x + this.curveT * this.curveT * endPos.x,
             omt * omt * this.curveStart.y + 2 * omt * this.curveT * this.curveCtrl.y + this.curveT * this.curveT * endPos.y,
@@ -460,7 +421,6 @@ export class CaptainAmericaVfxSystem {
         if (dist > 0.01) {
           this.shieldDir.copy(toHand).divideScalar(dist);
         }
-        // Subtle lateral boomerang curve early in return that settles into exact catch point
         const curveFade = THREE.MathUtils.clamp((dist - 2.2) / 10, 0, 1);
         const step = Math.min(dist, retSpeed * safeDt);
         this.shieldPos.addScaledVector(this.shieldDir, step);
@@ -476,8 +436,8 @@ export class CaptainAmericaVfxSystem {
         if (dist <= 1.05 || this.throwElapsed >= 2.8) {
           this.throwPhase = 'idle';
           this.shieldWrapper.visible = false;
-          this.trailLine.visible = false;
-          this.spawnSparks(playerCatchWorldPos, 7, '#BAE6FD', 5.5);
+          this.shieldTrail.update(safeDt, false, this.shieldPos);
+          this.spawnSparks(playerCatchWorldPos, 8, '#BAE6FD', 5.8);
           onShieldCatch();
         }
       }
@@ -486,56 +446,29 @@ export class CaptainAmericaVfxSystem {
         this.shieldWrapper.position.copy(this.shieldPos);
         this.shieldWrapper.rotation.y += safeDt * 28;
         this.shieldWrapper.rotation.z = Math.sin(this.time * 14) * 0.14;
+        this.shieldTrail.update(safeDt, true, this.shieldPos);
 
-        // Shift trail points
-        for (let i = TRAIL_SEGMENTS - 1; i > 0; i--) {
-          this.trailPoints[i].copy(this.trailPoints[i - 1]);
+        this.throwSparkAccum += safeDt * 24;
+        while (this.throwSparkAccum >= 1) {
+          this.throwSparkAccum -= 1;
+          this._tmpVel.set(
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+          );
+          this.particlePool.emit({
+            sprite: 'diamond',
+            pos: this.shieldPos,
+            vel: this._tmpVel,
+            life: 0.2,
+            sizeStart: 0.18,
+            sizeEnd: 0.03,
+            colorStart: '#FFFFFF',
+            colorEnd: '#60A5FA',
+            glow: 1.9,
+          });
         }
-        this.trailPoints[0].copy(this.shieldPos);
-        for (let i = 0; i < TRAIL_SEGMENTS; i++) {
-          const p = this.trailPoints[i];
-          this.trailPositions[i * 3] = p.x;
-          this.trailPositions[i * 3 + 1] = p.y;
-          this.trailPositions[i * 3 + 2] = p.z;
-        }
-        this.trailGeo.attributes.position.needsUpdate = true;
       }
-    }
-
-    // 3. Update Shockwaves
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const w = this.shockwaves[i];
-      w.age += safeDt;
-      const t = w.age / w.maxAge;
-      if (t >= 1) {
-        this.group.remove(w.ring, w.core);
-        w.ringMat.dispose();
-        w.coreMat.dispose();
-        this.shockwaves.splice(i, 1);
-        continue;
-      }
-      const ease = 1 - Math.pow(1 - t, 2.2);
-      w.ring.scale.setScalar(0.45 + ease * w.maxScale);
-      w.ringMat.opacity = (1 - t) * 0.9;
-      w.core.scale.setScalar(0.5 + ease * w.maxScale * 0.45);
-      w.coreMat.opacity = Math.max(0, 1 - t * 1.45) * 0.85;
-    }
-
-    // 4. Update Sparks
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      s.age += safeDt;
-      const t = s.age / s.maxAge;
-      if (t >= 1) {
-        this.group.remove(s.mesh);
-        s.mat.dispose();
-        this.sparks.splice(i, 1);
-        continue;
-      }
-      s.vel.y -= 14 * safeDt;
-      s.mesh.position.addScaledVector(s.vel, safeDt);
-      s.mat.opacity = 1 - t;
-      s.mesh.scale.setScalar(1 - t * 0.45);
     }
   }
 
@@ -551,34 +484,21 @@ export class CaptainAmericaVfxSystem {
     this.secondTargetId = null;
     this.hitIds.clear();
     this.shieldWrapper.visible = false;
-    this.trailLine.visible = false;
+    this.shieldTrail.reset();
     this.chargeArcGroup.visible = false;
-
-    for (const w of this.shockwaves) {
-      this.group.remove(w.ring, w.core);
-      w.ringMat.dispose();
-      w.coreMat.dispose();
-    }
-    this.shockwaves.length = 0;
-
-    for (const s of this.sparks) {
-      this.group.remove(s.mesh);
-      s.mat.dispose();
-    }
-    this.sparks.length = 0;
+    this.particlePool.clear();
+    this.impactPool.clear();
   }
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.shieldRig.dispose();
     this.shieldHaloMat.dispose();
     this.shieldHalo.geometry.dispose();
-    this.trailGeo.dispose();
-    this.trailMat.dispose();
+    this.shieldTrail.dispose();
     this.chargeArcMat.dispose();
     this.chargeRimMat.dispose();
-    this.ringGeo.dispose();
-    this.sphereGeo.dispose();
-    this.sparkGeo.dispose();
   }
 }

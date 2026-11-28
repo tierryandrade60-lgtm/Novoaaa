@@ -1,4 +1,12 @@
 import * as THREE from 'three';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+  getPixelChaosBeamTexture,
+  getPixelMandalaTexture,
+} from './robloxVfxCore';
 
 export const CHAOS_EXPLOSION_RADIUS = 5.4;
 export const SCARLET_FLIGHT_CANCEL_RADIUS = 5.0;
@@ -98,26 +106,28 @@ export class HandChaosAura {
 
     this.orbMat = new THREE.SpriteMaterial({
       map: this.orbTex,
-      color: isDark ? 0xd82028 : 0xffffff,
+      color: isDark ? new THREE.Color('#FF2A36').multiplyScalar(1.8) : new THREE.Color('#FF4B6E').multiplyScalar(1.75),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.85,
+      toneMapped: false,
+      opacity: 0.9,
     });
     this.ringMat = new THREE.SpriteMaterial({
       map: this.ringTex,
-      color: isDark ? 0xb8101c : 0xffffff,
+      color: isDark ? new THREE.Color('#D81424').multiplyScalar(1.65) : new THREE.Color('#FF244C').multiplyScalar(1.7),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.9,
+      toneMapped: false,
+      opacity: 0.92,
     });
 
     this.orb = new THREE.Sprite(this.orbMat);
     this.orb.scale.setScalar(baseScale * 0.88);
 
     this.ring = new THREE.Sprite(this.ringMat);
-    this.ring.scale.setScalar(baseScale * 1.45);
+    this.ring.scale.setScalar(baseScale * 1.48);
 
     this.group.add(this.orb, this.ring);
   }
@@ -128,14 +138,14 @@ export class HandChaosAura {
     this.group.visible = clamped > 0.02;
     if (!this.group.visible) return;
 
-    const pulse = 1 + Math.sin(this.time * 6.5) * 0.1;
-    this.orb.scale.setScalar(baseScale * 0.86 * pulse * clamped);
+    const pulse = 1 + Math.sin(this.time * 7.2) * 0.12;
+    this.orb.scale.setScalar(baseScale * 0.88 * pulse * clamped);
     this.ring.scale.setScalar(
-      baseScale * 1.45 * (1 + Math.cos(this.time * 4.8) * 0.08) * clamped,
+      baseScale * 1.48 * (1 + Math.cos(this.time * 5.2) * 0.1) * clamped,
     );
-    this.ringMat.rotation = this.time * 2.2;
-    this.orbMat.opacity = Math.min(1, 0.72 * clamped);
-    this.ringMat.opacity = Math.min(1, 0.82 * clamped);
+    this.ringMat.rotation = this.time * 2.6;
+    this.orbMat.opacity = Math.min(1, 0.78 * clamped);
+    this.ringMat.opacity = Math.min(1, 0.88 * clamped);
   }
 
   public dispose(): void {
@@ -158,6 +168,7 @@ interface MistParticle {
 
 interface ChaosBoltInstance {
   group: THREE.Group;
+  trail: RobloxTrail;
   p0: THREE.Vector3;
   p1: THREE.Vector3;
   p2: THREE.Vector3;
@@ -167,8 +178,8 @@ interface ChaosBoltInstance {
   duration: number;
   damage: number;
   hitIds: Set<string>;
-  trailPositions: THREE.Vector3[];
-  trailSprites: THREE.Sprite[];
+  particleAccum: number;
+  isSupreme: boolean;
 }
 
 interface BoltImpactBurst {
@@ -225,6 +236,10 @@ export class ScarletWitchVfxSystem {
   private readonly implosionOrbs: ImplosionProjectile[] = [];
   private readonly impacts: ImpactEffect[] = [];
 
+  private readonly particlePool: RobloxParticlePool;
+  private readonly smokePool: RobloxParticlePool;
+  private readonly impactPool: RobloxImpactMeshPool;
+
   private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
   private readonly boltGeo = new THREE.SphereGeometry(0.14, 12, 10);
   private readonly implosionCoreGeo = new THREE.SphereGeometry(0.26, 14, 12);
@@ -237,6 +252,9 @@ export class ScarletWitchVfxSystem {
   private readonly _tmpChordDir = new THREE.Vector3();
   private readonly _tmpRight = new THREE.Vector3();
   private readonly _tmpPerpUp = new THREE.Vector3();
+  private readonly _tmpSpawnPos = new THREE.Vector3();
+  private readonly _tmpSpawnVel = new THREE.Vector3();
+  private readonly _tmpEuler = new THREE.Euler();
   private readonly _worldUp = new THREE.Vector3(0, 1, 0);
 
   private readonly colorVariant: 'default' | 'crimson-dark';
@@ -244,6 +262,10 @@ export class ScarletWitchVfxSystem {
   constructor(colorVariant: 'default' | 'crimson-dark' = 'default') {
     this.colorVariant = colorVariant;
     const isDark = colorVariant === 'crimson-dark';
+    this.particlePool = new RobloxParticlePool(240, THREE.AdditiveBlending, 5);
+    this.smokePool = new RobloxParticlePool(100, THREE.NormalBlending, 4);
+    this.impactPool = new RobloxImpactMeshPool(14, 14);
+    this.group.add(this.smokePool.mesh, this.particlePool.mesh, this.impactPool.group);
     this.mistTex = createSoftChaosTexture(
       isDark ? 'rgba(148, 8, 20, 0.9)' : 'rgba(165, 16, 36, 0.82)',
       isDark ? 'rgba(72, 3, 10, 0.68)' : 'rgba(92, 6, 20, 0.56)',
@@ -330,6 +352,48 @@ export class ScarletWitchVfxSystem {
       p.maxOpacity = 0.74;
       p.sprite.visible = true;
     }
+    const accentColor = this.colorVariant === 'crimson-dark' ? '#FF2236' : '#FF2E58';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      this._tmpSpawnPos.set(
+        worldCenter.x + Math.cos(a) * 0.36,
+        worldCenter.y + 0.35 + Math.random() * 1.15,
+        worldCenter.z + Math.sin(a) * 0.36,
+      );
+      this._tmpSpawnVel.set(Math.cos(a) * 1.6, 0.7 + Math.random() * 1.1, Math.sin(a) * 1.6);
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'chaos' : 'spark',
+        pos: this._tmpSpawnPos,
+        vel: this._tmpSpawnVel,
+        colorStart: accentColor,
+        colorEnd: '#580412',
+        glow: 1.9,
+        sizeStart: 0.38,
+        sizeEnd: 0.08,
+        life: 0.45 + Math.random() * 0.2,
+      });
+      this.smokePool.emit({
+        sprite: 'smoke',
+        pos: this._tmpSpawnPos,
+        vel: this._tmpSpawnVel.multiplyScalar(0.6),
+        colorStart: '#4A0612',
+        colorEnd: '#1C0206',
+        glow: 1.0,
+        sizeStart: 0.55,
+        sizeEnd: 1.25,
+        opacityStart: 0.62,
+        life: 0.62,
+      });
+    }
+    this.impactPool.spawnShockRing(
+      this._tmpSpawnPos.set(worldCenter.x, worldCenter.y + 0.14, worldCenter.z),
+      accentColor,
+      0.35,
+      2.2,
+      0.7,
+      0.3,
+      1.8,
+    );
   }
 
   public spawnRevivalChargeBurst(worldCenter: THREE.Vector3): void {
@@ -396,53 +460,56 @@ export class ScarletWitchVfxSystem {
     const boltGroup = new THREE.Group();
     boltGroup.position.copy(origin);
 
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffe4ea });
+    const isDark = this.colorVariant === 'crimson-dark';
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(isDark ? '#FF6B78' : '#FFE4EA').multiplyScalar(1.65),
+      toneMapped: false,
+    });
     const core = new THREE.Mesh(this.boltGeo, coreMat);
 
     const haloMat = new THREE.SpriteMaterial({
       map: this.boltOrbTex,
+      color: new THREE.Color(isDark ? '#FF2438' : '#FF3864').multiplyScalar(1.75),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.95,
+      toneMapped: false,
+      opacity: 0.96,
     });
     const halo = new THREE.Sprite(haloMat);
-    halo.scale.setScalar(0.68);
+    halo.scale.setScalar(0.76);
 
     const ringMat = new THREE.SpriteMaterial({
       map: this.ringTex,
+      color: new THREE.Color(isDark ? '#D01022' : '#FF244C').multiplyScalar(1.65),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.85,
+      toneMapped: false,
+      opacity: 0.88,
     });
     const ring = new THREE.Sprite(ringMat);
-    ring.scale.setScalar(0.55);
+    ring.scale.setScalar(0.62);
 
     boltGroup.add(core, halo, ring);
     this.group.add(boltGroup);
 
-    const trailPositions: THREE.Vector3[] = [];
-    const trailSprites: THREE.Sprite[] = [];
-    for (let i = 0; i < 6; i++) {
-      trailPositions.push(origin.clone());
-      const tMat = new THREE.SpriteMaterial({
-        map: this.boltOrbTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.52 * (1 - i / 6),
-      });
-      const tSprite = new THREE.Sprite(tMat);
-      const s = 0.34 * (1 - i * 0.13);
-      tSprite.scale.setScalar(s);
-      tSprite.position.copy(origin);
-      this.group.add(tSprite);
-      trailSprites.push(tSprite);
-    }
+    const trail = new RobloxTrail({
+      maxPoints: 18,
+      width: 0.44,
+      colorStart: isDark ? '#FF4050' : '#FF5A7E',
+      colorEnd: isDark ? '#58020A' : '#8A0822',
+      glow: 2.0,
+      opacity: 0.92,
+      lifetime: 0.22,
+      texture: 'chaos',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
 
     this.bolts.push({
       group: boltGroup,
+      trail,
       p0,
       p1,
       p2,
@@ -452,8 +519,8 @@ export class ScarletWitchVfxSystem {
       duration: THREE.MathUtils.clamp(dist / 28, 0.14, 1.35),
       damage: 30,
       hitIds: new Set<string>(),
-      trailPositions,
-      trailSprites,
+      particleAccum: 0,
+      isSupreme: false,
     });
   }
 
@@ -472,60 +539,59 @@ export class ScarletWitchVfxSystem {
     boltGroup.position.copy(origin);
     const core = new THREE.Mesh(
       this.boltGeo,
-      new THREE.MeshBasicMaterial({ color: 0xffc8c8 }),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFD2D8').multiplyScalar(1.8),
+        toneMapped: false,
+      }),
     );
-    core.scale.set(1.25, 1.25, 2.2);
+    core.scale.set(1.3, 1.3, 2.4);
 
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.boltOrbTex,
-        color: 0xd91024,
+        color: new THREE.Color('#FF1E38').multiplyScalar(1.9),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         opacity: 0.98,
       }),
     );
-    halo.scale.setScalar(1.02);
+    halo.scale.setScalar(1.12);
 
     const ring = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.ringTex,
-        color: 0xff3646,
+        color: new THREE.Color('#FF4056').multiplyScalar(1.7),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        opacity: 0.9,
+        toneMapped: false,
+        opacity: 0.92,
       }),
     );
-    ring.scale.setScalar(0.84);
+    ring.scale.setScalar(0.9);
 
     boltGroup.add(core, halo, ring);
     boltGroup.lookAt(targetPoint);
     this.group.add(boltGroup);
 
-    const trailPositions: THREE.Vector3[] = [];
-    const trailSprites: THREE.Sprite[] = [];
-    for (let i = 0; i < 7; i++) {
-      trailPositions.push(origin.clone());
-      const ts = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.boltOrbTex,
-          color: 0xb00c1e,
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          opacity: 0.62 * (1 - i / 7),
-        }),
-      );
-      ts.scale.setScalar(0.46 * (1 - i * 0.11));
-      ts.position.copy(origin);
-      this.group.add(ts);
-      trailSprites.push(ts);
-    }
+    const trail = new RobloxTrail({
+      maxPoints: 22,
+      width: 0.64,
+      colorStart: '#FF5060',
+      colorEnd: '#740412',
+      glow: 2.2,
+      opacity: 0.95,
+      lifetime: 0.26,
+      texture: 'chaos',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
 
     this.bolts.push({
       group: boltGroup,
+      trail,
       p0,
       p1,
       p2,
@@ -535,8 +601,8 @@ export class ScarletWitchVfxSystem {
       duration: THREE.MathUtils.clamp(dist / 36, 0.1, 0.95),
       damage: 42,
       hitIds: new Set<string>(),
-      trailPositions,
-      trailSprites,
+      particleAccum: 0,
+      isSupreme: true,
     });
   }
 
@@ -591,23 +657,52 @@ export class ScarletWitchVfxSystem {
   }
 
   private spawnBoltImpact(pos: THREE.Vector3): void {
+    const isDark = this.colorVariant === 'crimson-dark';
+    const mainCol = isDark ? '#FF2038' : '#FF345E';
+
+    this.impactPool.spawnShockRing(pos, mainCol, 0.25, 1.35, 0.65, 0.24, 2.0);
+    this._tmpEuler.set((Math.random() - 0.5) * 0.9, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.7);
+    this.impactPool.spawnSlash(pos, this._tmpEuler, mainCol, 0.45, 1.3, 0.2, 11, 2.0);
+
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 2.6 + Math.random() * 4.2;
+      this._tmpSpawnVel.set(Math.cos(a) * spd, (Math.random() - 0.25) * 3.4, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i === 0 ? 'starburst' : i % 3 === 0 ? 'chaos' : 'spark',
+        pos,
+        vel: i === 0 ? undefined : this._tmpSpawnVel,
+        colorStart: i === 0 ? '#FFE8EE' : mainCol,
+        colorEnd: '#580210',
+        glow: i === 0 ? 2.4 : 1.9,
+        sizeStart: i === 0 ? 0.95 : 0.26,
+        sizeEnd: i === 0 ? 0.18 : 0.05,
+        life: i === 0 ? 0.18 : 0.26 + Math.random() * 0.12,
+        velocityStretch: i === 0 ? 0 : 0.12,
+      });
+    }
+
     const grp = new THREE.Group();
     grp.position.copy(pos);
 
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xff3b58,
+      color: new THREE.Color(0xff3b58).multiplyScalar(1.75),
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     const ring = new THREE.Mesh(this.ringGeo, ringMat);
 
     const coreMat = new THREE.SpriteMaterial({
       map: this.boltOrbTex,
+      color: new THREE.Color('#FF6680').multiplyScalar(1.7),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       opacity: 0.95,
     });
     const core = new THREE.Sprite(coreMat);
@@ -623,7 +718,7 @@ export class ScarletWitchVfxSystem {
       core,
       age: 0,
       life: 0.26,
-      maxRadius: 0.72,
+      maxRadius: 0.78,
     });
   }
 
@@ -631,17 +726,73 @@ export class ScarletWitchVfxSystem {
    * Large, concentrated supernatural 3D crimson sphere expanding in ALL directions
    * matching exact hit radius CHAOS_EXPLOSION_RADIUS (5.4m).
    */
+  private emitChaosExplosionBurst(center: THREE.Vector3, radius: number): void {
+    const mainCol = this.colorVariant === 'crimson-dark' ? '#FF182C' : '#FF224E';
+    this.impactPool.spawnShockRing(
+      this._tmpSpawnPos.set(center.x, Math.max(center.y - 0.5, 0.08), center.z),
+      mainCol,
+      0.55,
+      radius * 1.15,
+      1.35,
+      0.46,
+      2.1,
+    );
+    this._tmpEuler.set(0.18, Math.random() * Math.PI * 2, -0.22);
+    this.impactPool.spawnSlash(center, this._tmpEuler, '#FF6880', 1.1, radius * 1.12, 0.34, 12, 2.2);
+
+    for (let i = 0; i < 34; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 34);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const spd = radius * (1.5 + Math.random() * 1.6);
+      this._tmpSpawnVel.set(
+        Math.sin(phi) * Math.cos(theta) * spd,
+        Math.abs(Math.cos(phi)) * spd * 0.75 + 1.2,
+        Math.sin(phi) * Math.sin(theta) * spd,
+      );
+      this.particlePool.emit({
+        sprite: i % 4 === 0 ? 'chaos' : i % 3 === 0 ? 'starburst' : 'spark',
+        pos: center,
+        vel: this._tmpSpawnVel,
+        colorStart: i % 5 === 0 ? '#FFE6EC' : mainCol,
+        colorEnd: '#4A020E',
+        glow: 2.15,
+        sizeStart: i % 4 === 0 ? 0.85 : 0.42,
+        sizeEnd: 0.08,
+        life: 0.36 + Math.random() * 0.24,
+        drag: 3.0,
+        velocityStretch: i % 4 === 0 ? 0 : 0.11,
+      });
+      if (i % 2 === 0) {
+        this.smokePool.emit({
+          sprite: 'smoke',
+          pos: center,
+          vel: this._tmpSpawnVel.multiplyScalar(0.55),
+          colorStart: '#5E0818',
+          colorEnd: '#1E0208',
+          glow: 1.0,
+          sizeStart: 0.72,
+          sizeEnd: 1.75,
+          opacityStart: 0.65,
+          life: 0.65,
+          drag: 3.4,
+        });
+      }
+    }
+  }
+
   private spawnChaosSphereEffect(pos: THREE.Vector3): void {
     const grp = new THREE.Group();
     grp.position.set(pos.x, Math.max(pos.y, 0.85), pos.z);
+    this.emitChaosExplosionBurst(grp.position, CHAOS_EXPLOSION_RADIUS);
 
     // 1. Expanding supernatural crimson outer sphere (radius strictly reaches CHAOS_EXPLOSION_RADIUS)
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xd91438,
+      color: new THREE.Color(0xd91438).multiplyScalar(1.45),
       transparent: true,
       opacity: 0.56,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      toneMapped: false,
       depthWrite: false,
     });
     const outerSphere = new THREE.Mesh(this.unitSphereGeo, outerMat);
@@ -741,13 +892,15 @@ export class ScarletWitchVfxSystem {
   public spawnFlightCancelShockwave(pos: THREE.Vector3): void {
     const grp = new THREE.Group();
     grp.position.set(pos.x, Math.max(pos.y, 0.65), pos.z);
+    this.emitChaosExplosionBurst(grp.position, SCARLET_FLIGHT_CANCEL_RADIUS);
 
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xff1e45,
+      color: new THREE.Color(0xff1e45).multiplyScalar(1.45),
       transparent: true,
       opacity: 0.62,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      toneMapped: false,
       depthWrite: false,
     });
     const outerSphere = new THREE.Mesh(this.unitSphereGeo, outerMat);
@@ -767,6 +920,7 @@ export class ScarletWitchVfxSystem {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       opacity: 0.94,
     });
     const halo = new THREE.Sprite(haloMat);
@@ -780,11 +934,12 @@ export class ScarletWitchVfxSystem {
     ];
     for (const [rx, ry, rz] of tilts) {
       const rMat = new THREE.MeshBasicMaterial({
-        color: 0xff4669,
+        color: new THREE.Color(0xff4669).multiplyScalar(1.55),
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       });
       const rMesh = new THREE.Mesh(this.ringGeo, rMat);
@@ -804,6 +959,7 @@ export class ScarletWitchVfxSystem {
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         opacity: 0.92,
       });
       const wisp = new THREE.Sprite(wMat);
@@ -839,13 +995,15 @@ export class ScarletWitchVfxSystem {
 
     const grp = new THREE.Group();
     grp.position.set(pos.x, Math.max(pos.y, 0.9), pos.z);
+    this.emitChaosExplosionBurst(grp.position, 4.8);
 
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xff224c,
+      color: new THREE.Color(0xff224c).multiplyScalar(1.45),
       transparent: true,
       opacity: 0.58,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      toneMapped: false,
       depthWrite: false,
     });
     const outerSphere = new THREE.Mesh(this.unitSphereGeo, outerMat);
@@ -865,6 +1023,7 @@ export class ScarletWitchVfxSystem {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       opacity: 0.96,
     });
     const halo = new THREE.Sprite(haloMat);
@@ -878,11 +1037,12 @@ export class ScarletWitchVfxSystem {
     ];
     for (const [rx, ry, rz] of tilts) {
       const rMat = new THREE.MeshBasicMaterial({
-        color: 0xff4669,
+        color: new THREE.Color(0xff4669).multiplyScalar(1.55),
         transparent: true,
         opacity: 0.92,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       });
       const rMesh = new THREE.Mesh(this.ringGeo, rMat);
@@ -907,6 +1067,7 @@ export class ScarletWitchVfxSystem {
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         opacity: 0.94,
       });
       const wisp = new THREE.Sprite(wMat);
@@ -943,13 +1104,15 @@ export class ScarletWitchVfxSystem {
 
     const grp = new THREE.Group();
     grp.position.set(pos.x, Math.max(pos.y + 0.85, 0.9), pos.z);
+    this.emitChaosExplosionBurst(grp.position, TELEKINETIC_EXPLOSION_RADIUS);
 
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xff1644,
+      color: new THREE.Color(0xff1644).multiplyScalar(1.5),
       transparent: true,
       opacity: 0.65,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      toneMapped: false,
       depthWrite: false,
     });
     const outerSphere = new THREE.Mesh(this.unitSphereGeo, outerMat);
@@ -969,6 +1132,7 @@ export class ScarletWitchVfxSystem {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       opacity: 0.98,
     });
     const halo = new THREE.Sprite(haloMat);
@@ -982,11 +1146,12 @@ export class ScarletWitchVfxSystem {
     ];
     for (const [rx, ry, rz] of tilts) {
       const rMat = new THREE.MeshBasicMaterial({
-        color: 0xff547a,
+        color: new THREE.Color(0xff547a).multiplyScalar(1.55),
         transparent: true,
         opacity: 0.95,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       });
       const rMesh = new THREE.Mesh(this.ringGeo, rMat);
@@ -1007,6 +1172,7 @@ export class ScarletWitchVfxSystem {
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         opacity: 0.96,
       });
       const wisp = new THREE.Sprite(wMat);
@@ -1048,8 +1214,11 @@ export class ScarletWitchVfxSystem {
     onImplosionDetonate: (center: THREE.Vector3) => void,
   ): void {
     const safeDt = Math.min(dt, 0.05);
+    this.particlePool.update(safeDt);
+    this.smokePool.update(safeDt);
+    this.impactPool.update(safeDt);
 
-    // 1. Flight localized dark-red mist around legs & lower torso
+    // 1. Flight localized dark-red mist + glowing chaos glyphs around legs & lower torso
     if (flightActive) {
       this.flightEmitAccum += safeDt;
       while (this.flightEmitAccum >= 0.045) {
@@ -1082,6 +1251,18 @@ export class ScarletWitchVfxSystem {
           p.maxOpacity = 0.56;
           p.sprite.position.copy(playerPos).add(p.offset);
           p.sprite.visible = true;
+
+          this.particlePool.emit({
+            sprite: Math.random() > 0.45 ? 'chaos' : 'spark',
+            pos: p.sprite.position,
+            vel: p.vel,
+            colorStart: this.colorVariant === 'crimson-dark' ? '#FF2434' : '#FF3860',
+            colorEnd: '#580212',
+            glow: 1.8,
+            sizeStart: 0.26,
+            sizeEnd: 0.05,
+            life: 0.42,
+          });
         }
       }
     } else {
@@ -1124,7 +1305,7 @@ export class ScarletWitchVfxSystem {
         p.maxOpacity * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.5) * (1 - t);
     }
 
-    // 3. Chaos Bolt Projectiles (Curved Cubic Bezier Paths ending precisely at crosshair target)
+    // 3. Chaos Bolt Projectiles (Curved Cubic Bezier Paths + RobloxTrail + particle wisps)
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.prevPos.copy(b.group.position);
@@ -1140,13 +1321,29 @@ export class ScarletWitchVfxSystem {
         w0 * b.p0.y + w1 * b.p1.y + w2 * b.p2.y + w3 * b.p3.y,
         w0 * b.p0.z + w1 * b.p1.z + w2 * b.p2.z + w3 * b.p3.z,
       );
+      b.trail.update(safeDt, true, b.group.position);
 
-      for (let t = b.trailPositions.length - 1; t > 0; t--) {
-        b.trailPositions[t].lerp(b.trailPositions[t - 1], 0.58);
-        b.trailSprites[t].position.copy(b.trailPositions[t]);
+      b.particleAccum += safeDt;
+      if (b.particleAccum >= 0.025) {
+        b.particleAccum = 0;
+        this._tmpSpawnVel.set(
+          (Math.random() - 0.5) * 1.1,
+          (Math.random() - 0.3) * 0.9,
+          (Math.random() - 0.5) * 1.1,
+        );
+        this.particlePool.emit({
+          sprite: Math.random() > 0.5 ? 'chaos' : 'spark',
+          pos: b.group.position,
+          vel: this._tmpSpawnVel,
+          colorStart: b.isSupreme ? '#FF3A4A' : '#FF4870',
+          colorEnd: '#580210',
+          glow: 2.0,
+          sizeStart: b.isSupreme ? 0.36 : 0.24,
+          sizeEnd: 0.05,
+          life: 0.24,
+          velocityStretch: 0.08,
+        });
       }
-      b.trailPositions[0].copy(b.group.position);
-      b.trailSprites[0].position.copy(b.group.position);
 
       let collided = false;
       this._tmpDir.copy(b.group.position).sub(b.prevPos);
@@ -1293,10 +1490,8 @@ export class ScarletWitchVfxSystem {
       }
     });
     this.group.remove(b.group);
-    for (const ts of b.trailSprites) {
-      (ts.material as THREE.Material).dispose();
-      this.group.remove(ts);
-    }
+    this.group.remove(b.trail.mesh);
+    b.trail.dispose();
     this.bolts.splice(idx, 1);
   }
 
@@ -1326,6 +1521,9 @@ export class ScarletWitchVfxSystem {
     for (let i = this.bolts.length - 1; i >= 0; i--) this.removeBolt(i);
     for (let i = this.implosionOrbs.length - 1; i >= 0; i--) this.removeImplosionOrb(i);
     for (let i = this.impacts.length - 1; i >= 0; i--) this.removeImpact(i);
+    this.particlePool.clear();
+    this.smokePool.clear();
+    this.impactPool.clear();
     for (const p of this.flightMistPool) {
       p.active = false;
       p.sprite.visible = false;
@@ -1338,6 +1536,9 @@ export class ScarletWitchVfxSystem {
 
   public dispose(): void {
     this.clearActiveProjectiles();
+    this.particlePool.dispose();
+    this.smokePool.dispose();
+    this.impactPool.dispose();
     for (const p of this.flightMistPool) {
       (p.sprite.material as THREE.Material).dispose();
     }
@@ -1811,53 +2012,77 @@ export class ScarletShieldVfx {
  */
 export class ChaosDrainBeamVfx {
   public readonly group = new THREE.Group();
+  private readonly mainBeam: RobloxBeam;
+  private readonly tendrilBeam: RobloxBeam;
+  private readonly particlePool: RobloxParticlePool;
   private readonly outerCone: THREE.Mesh;
-  private readonly innerCone: THREE.Mesh;
   private readonly handOrb: THREE.Sprite;
   private readonly targetFlare: THREE.Sprite;
-  private readonly wisps: THREE.Sprite[] = [];
   private readonly tex: THREE.CanvasTexture;
   private readonly coneGeo: THREE.CylinderGeometry;
 
   private active = false;
   private time = 0;
   private pulsePhase = 0;
+  private particleAccum = 0;
+  private readonly darkCrimson: boolean;
 
   private readonly _dir = new THREE.Vector3();
+  private readonly _side = new THREE.Vector3();
   private readonly _mid = new THREE.Vector3();
-  private readonly _wispOff = new THREE.Vector3();
+  private readonly _ctrl0 = new THREE.Vector3();
+  private readonly _ctrl1 = new THREE.Vector3();
+  private readonly _wispPos = new THREE.Vector3();
+  private readonly _wispVel = new THREE.Vector3();
   private readonly _up = new THREE.Vector3(0, 1, 0);
   private readonly _quat = new THREE.Quaternion();
 
   constructor(darkCrimson = false) {
+    this.darkCrimson = darkCrimson;
     this.group.visible = false;
     this.tex = createSoftChaosTexture(
       'rgba(255, 224, 226, 1)',
       darkCrimson ? 'rgba(180, 10, 20, 0.9)' : 'rgba(210, 16, 36, 0.88)',
       'rgba(70, 2, 10, 0.15)',
     );
-    // Top = target (+Y after rotation = endpoint, wide), Bottom = hand (narrow)
     this.coneGeo = new THREE.CylinderGeometry(0.42, 0.045, 1, 16, 1, true);
+
+    this.mainBeam = new RobloxBeam({
+      texture: 'chaos',
+      color0: '#FFD0D6',
+      color1: darkCrimson ? '#B80C18' : '#E01434',
+      width0: 0.16,
+      width1: 0.72,
+      glow: 2.2,
+      opacity: 0.95,
+      segments: 16,
+      textureSpeed: 4.8,
+      textureRepeat: 2.6,
+    });
+    this.tendrilBeam = new RobloxBeam({
+      texture: 'lightning',
+      color0: '#FF4658',
+      color1: '#780410',
+      width0: 0.12,
+      width1: 0.56,
+      glow: 1.9,
+      opacity: 0.85,
+      segments: 16,
+      textureSpeed: 6.2,
+      textureRepeat: 3.0,
+    });
+    this.particlePool = new RobloxParticlePool(90, THREE.AdditiveBlending, 5);
 
     this.outerCone = new THREE.Mesh(
       this.coneGeo,
       new THREE.MeshBasicMaterial({
-        color: darkCrimson ? 0x8e0814 : 0xaa0c22,
+        map: getPixelChaosBeamTexture(),
+        color: new THREE.Color(darkCrimson ? 0x8e0814 : 0xaa0c22).multiplyScalar(1.35),
         transparent: true,
-        opacity: 0.64,
+        opacity: 0.34,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    this.innerCone = new THREE.Mesh(
-      this.coneGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xff4658,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -1865,9 +2090,10 @@ export class ChaosDrainBeamVfx {
     this.handOrb = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.tex,
-        color: 0xff3b4e,
+        color: new THREE.Color(0xff3b4e).multiplyScalar(1.85),
         transparent: true,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
         opacity: 0.95,
       }),
@@ -1875,35 +2101,30 @@ export class ChaosDrainBeamVfx {
     this.targetFlare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.tex,
-        color: 0xc80e24,
+        color: new THREE.Color(0xc80e24).multiplyScalar(1.85),
         transparent: true,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
         opacity: 0.92,
       }),
     );
 
-    for (let i = 0; i < 6; i++) {
-      const w = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.tex,
-          color: i % 2 === 0 ? 0xff4a5c : 0x9c0a1c,
-          transparent: true,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          opacity: 0.82,
-        }),
-      );
-      this.group.add(w);
-      this.wisps.push(w);
-    }
-
-    this.group.add(this.outerCone, this.innerCone, this.handOrb, this.targetFlare);
+    this.group.add(
+      this.mainBeam.mesh,
+      this.tendrilBeam.mesh,
+      this.particlePool.mesh,
+      this.outerCone,
+      this.handOrb,
+      this.targetFlare,
+    );
   }
 
   public setActive(active: boolean): void {
     if (active && !this.active) {
       this.pulsePhase = 0;
+    } else if (!active && this.active) {
+      this.particlePool.clear();
     }
     this.active = active;
     this.group.visible = active;
@@ -1914,48 +2135,72 @@ export class ChaosDrainBeamVfx {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
     this.pulsePhase = (this.pulsePhase + safeDt * 1.8) % 1;
+    this.particlePool.update(safeDt);
 
     this._dir.copy(targetPos).sub(handPos);
     const len = Math.max(0.25, this._dir.length());
     this._mid.copy(handPos).lerp(targetPos, 0.5);
     this._dir.divideScalar(len);
     this._quat.setFromUnitVectors(this._up, this._dir);
+    this._side.crossVectors(this._dir, this._up);
+    if (this._side.lengthSq() < 1e-4) this._side.set(1, 0, 0);
+    else this._side.normalize();
 
-    // Hand sphere contracts smoothly as beam pulse expands toward endpoint
     const expandWave = 0.72 + Math.sin(this.pulsePhase * Math.PI) * 0.42;
     const handContract = THREE.MathUtils.lerp(0.68, 0.28, this.pulsePhase);
+
+    this.mainBeam.width0 = 0.14 * expandWave;
+    this.mainBeam.width1 = 0.78 * expandWave;
+    const sway = Math.sin(this.time * 7.5) * 0.22;
+    this._ctrl0.lerpVectors(handPos, targetPos, 0.33).addScaledVector(this._side, sway);
+    this._ctrl1.lerpVectors(handPos, targetPos, 0.67).addScaledVector(this._side, -sway * 1.2);
+    this.mainBeam.updatePoints(handPos, targetPos, safeDt, this._ctrl0, this._ctrl1, 0.04);
+
+    const sway2 = Math.cos(this.time * 9.2) * 0.34;
+    this._ctrl0.lerpVectors(handPos, targetPos, 0.33).addScaledVector(this._side, -sway2).y += 0.18;
+    this._ctrl1.lerpVectors(handPos, targetPos, 0.67).addScaledVector(this._side, sway2).y -= 0.16;
+    this.tendrilBeam.updatePoints(handPos, targetPos, safeDt, this._ctrl0, this._ctrl1, 0.1);
 
     this.outerCone.position.copy(this._mid);
     this.outerCone.quaternion.copy(this._quat);
     this.outerCone.scale.set(expandWave, len, expandWave);
 
-    this.innerCone.position.copy(this._mid);
-    this.innerCone.quaternion.copy(this._quat);
-    this.innerCone.scale.set(0.42 * expandWave, len, 0.42 * expandWave);
-
     this.handOrb.position.copy(handPos);
     this.handOrb.scale.setScalar(handContract);
 
     this.targetFlare.position.copy(targetPos);
-    this.targetFlare.scale.setScalar(1.05 * expandWave);
+    this.targetFlare.scale.setScalar(1.08 * expandWave);
 
-    for (let i = 0; i < this.wisps.length; i++) {
-      const u = (this.time * 1.9 + i / this.wisps.length) % 1;
-      const r = THREE.MathUtils.lerp(0.05, 0.36, u);
-      const a = this.time * 9 + i * 1.25;
-      this._wispOff.set(Math.cos(a) * r, Math.sin(a * 0.7) * r, Math.sin(a) * r);
-      this.wisps[i].position.lerpVectors(handPos, targetPos, u).add(this._wispOff);
-      this.wisps[i].scale.setScalar(0.22 + u * 0.36);
+    this.particleAccum += safeDt;
+    if (this.particleAccum >= 0.03) {
+      this.particleAccum = 0;
+      const u = Math.random();
+      this._wispPos.lerpVectors(handPos, targetPos, u);
+      this._wispPos.addScaledVector(this._side, (Math.random() - 0.5) * 0.32);
+      this._wispVel.copy(this._dir).multiplyScalar(-3.2);
+      this.particlePool.emit({
+        sprite: Math.random() > 0.4 ? 'chaos' : 'spark',
+        pos: this._wispPos,
+        vel: this._wispVel,
+        colorStart: '#FF5468',
+        colorEnd: this.darkCrimson ? '#68020A' : '#8A0820',
+        glow: 2.0,
+        sizeStart: 0.26,
+        sizeEnd: 0.05,
+        life: 0.32,
+        velocityStretch: 0.1,
+      });
     }
   }
 
   public dispose(): void {
+    this.mainBeam.dispose();
+    this.tendrilBeam.dispose();
+    this.particlePool.dispose();
     this.coneGeo.dispose();
     (this.outerCone.material as THREE.Material).dispose();
-    (this.innerCone.material as THREE.Material).dispose();
     (this.handOrb.material as THREE.Material).dispose();
     (this.targetFlare.material as THREE.Material).dispose();
-    for (const w of this.wisps) (w.material as THREE.Material).dispose();
   }
 }
 
@@ -1980,7 +2225,11 @@ export class StoneChaosExplosionVfx {
   private readonly rockGeo = new THREE.DodecahedronGeometry(0.41, 0);
   private readonly sphereGeo = new THREE.SphereGeometry(1, 24, 18);
   private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
+  private readonly particlePool = new RobloxParticlePool(140, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(6, 6);
   private readonly _tmpOrbitPos = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private gatherEmitAccum = 0;
 
   private activeState: {
     phase: 'gather' | 'blast';
@@ -1993,6 +2242,10 @@ export class StoneChaosExplosionVfx {
     blastSphere: THREE.Mesh;
     blastRing: THREE.Mesh;
   } | null = null;
+
+  constructor() {
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
+  }
 
   public isActive(): boolean {
     return this.activeState !== null;
@@ -2007,8 +2260,8 @@ export class StoneChaosExplosionVfx {
       const dist = 4.6 + Math.random() * 4.8;
       const rockMat = new THREE.MeshStandardMaterial({
         color: i % 3 === 0 ? 0x4b484c : i % 3 === 1 ? 0x615d62 : 0x3b272a,
-        emissive: 0x48050b,
-        emissiveIntensity: 0.25,
+        emissive: 0x64050e,
+        emissiveIntensity: 0.35,
         roughness: 0.92,
         metalness: 0.08,
       });
@@ -2050,10 +2303,11 @@ export class StoneChaosExplosionVfx {
     const chargeSphere = new THREE.Mesh(
       this.sphereGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xa80b1c,
+        color: new THREE.Color(0xa80b1c).multiplyScalar(1.55),
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.34,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -2062,11 +2316,12 @@ export class StoneChaosExplosionVfx {
     const blastSphere = new THREE.Mesh(
       this.sphereGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xcc1024,
+        color: new THREE.Color(0xcc1024).multiplyScalar(1.65),
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -2075,11 +2330,12 @@ export class StoneChaosExplosionVfx {
     const blastRing = new THREE.Mesh(
       this.ringGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xff3b4e,
+        color: new THREE.Color(0xff3b4e).multiplyScalar(1.8),
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -2111,12 +2367,42 @@ export class StoneChaosExplosionVfx {
     st.blastSphere.position.set(center.x, center.y + 1.0, center.z);
     st.blastRing.visible = true;
     st.blastRing.position.set(center.x, center.y + 0.9, center.z);
+
+    this.impactPool.spawnShockRing(
+      this._tmpOrbitPos.set(center.x, center.y + 0.14, center.z),
+      '#FF223C',
+      0.8,
+      7.6,
+      1.7,
+      0.52,
+      2.2,
+    );
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const spd = 7 + Math.random() * 8;
+      this._tmpVel.set(Math.cos(a) * spd, 1.8 + Math.random() * 4.5, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i % 3 === 0 ? 'chaos' : 'spark',
+        pos: this._tmpOrbitPos.set(center.x, center.y + 1.0, center.z),
+        vel: this._tmpVel,
+        colorStart: '#FF4658',
+        colorEnd: '#5A020C',
+        glow: 2.2,
+        sizeStart: i % 3 === 0 ? 0.72 : 0.42,
+        sizeEnd: 0.08,
+        life: 0.45 + Math.random() * 0.25,
+        velocityStretch: 0.12,
+      });
+    }
   }
 
   public update(dt: number, anchorPos: THREE.Vector3): void {
+    const safeDt = Math.min(dt, 0.05);
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
     const st = this.activeState;
     if (!st) return;
-    const safeDt = Math.min(dt, 0.05);
     st.elapsed += safeDt;
 
     if (st.phase === 'gather') {
@@ -2127,6 +2413,29 @@ export class StoneChaosExplosionVfx {
       st.chargeSphere.position.set(anchorPos.x, targetCenterY, anchorPos.z);
       st.chargeSphere.scale.setScalar(0.35 + pull * 1.15);
       (st.chargeSphere.material as THREE.MeshBasicMaterial).opacity = 0.2 + pull * 0.45;
+
+      this.gatherEmitAccum += safeDt;
+      if (this.gatherEmitAccum >= 0.04) {
+        this.gatherEmitAccum = 0;
+        const ang = Math.random() * Math.PI * 2;
+        this._tmpOrbitPos.set(
+          anchorPos.x + Math.cos(ang) * 2.2,
+          targetCenterY + (Math.random() - 0.5) * 1.2,
+          anchorPos.z + Math.sin(ang) * 2.2,
+        );
+        this._tmpVel.set(-Math.cos(ang) * 4.2, 0.3, -Math.sin(ang) * 4.2);
+        this.particlePool.emit({
+          sprite: 'chaos',
+          pos: this._tmpOrbitPos,
+          vel: this._tmpVel,
+          colorStart: '#FF3246',
+          colorEnd: '#58020A',
+          glow: 1.9,
+          sizeStart: 0.36,
+          sizeEnd: 0.1,
+          life: 0.38,
+        });
+      }
 
       for (let i = 0; i < st.rocks.length; i++) {
         const r = st.rocks[i];
@@ -2140,7 +2449,7 @@ export class StoneChaosExplosionVfx {
         r.mesh.rotation.x += r.rotSpeed.x * safeDt;
         r.mesh.rotation.y += r.rotSpeed.y * safeDt;
         const mat = r.mesh.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = 0.25 + pull * 1.15;
+        mat.emissiveIntensity = 0.25 + pull * 1.45;
       }
     } else {
       const p = THREE.MathUtils.clamp(st.elapsed / st.blastDuration, 0, 1);
@@ -2168,6 +2477,8 @@ export class StoneChaosExplosionVfx {
   }
 
   public clear(): void {
+    this.particlePool.clear();
+    this.impactPool.clear();
     const st = this.activeState;
     if (!st) return;
     for (const r of st.rocks) {
@@ -2183,6 +2494,8 @@ export class StoneChaosExplosionVfx {
 
   public dispose(): void {
     this.clear();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.rockGeo.dispose();
     this.sphereGeo.dispose();
     this.ringGeo.dispose();
@@ -2272,7 +2585,7 @@ export class SupremeRitualVfx {
       'rgba(235, 28, 52, 0.65)',
       'rgba(140, 8, 22, 0)',
     );
-    const runeTex = createChaosRingTexture();
+    const runeTex = getPixelMandalaTexture();
 
     this.candleBodyGeo = new THREE.CylinderGeometry(0.056, 0.068, 1, 9);
     this.candleBodyGeo.translate(0, 0.5, 0);
@@ -2300,15 +2613,19 @@ export class SupremeRitualVfx {
       emissiveIntensity: 0.2,
     });
     this.wickMat = new THREE.MeshBasicMaterial({ color: '#1F1612' });
-    this.flameMat = new THREE.MeshBasicMaterial({ color: '#FFE49A' });
+    this.flameMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#FFE49A').multiplyScalar(1.85),
+      toneMapped: false,
+    });
 
     this.runeRingOuterMat = new THREE.MeshBasicMaterial({
       map: runeTex,
-      color: '#FF2A44',
+      color: new THREE.Color('#FF2A44').multiplyScalar(1.65),
       transparent: true,
       opacity: 0,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     this.runeRingOuter = new THREE.Mesh(this.ringGeo, this.runeRingOuterMat);

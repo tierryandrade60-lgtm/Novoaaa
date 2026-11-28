@@ -424,14 +424,16 @@ export const GameModeMatchHud = memo(function GameModeMatchHud({
       {/* Match Victory / Defeat Modal */}
       {matchEnded && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
           style={{ backgroundColor: 'rgba(8, 12, 28, 0.78)' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div
             role="dialog"
             aria-modal="true"
-            className="flex w-full max-w-[410px] flex-col items-center gap-3.5 rounded-[16px] p-6 text-center animate-cartoon-pop-in"
+            className={`flex w-full max-h-[92vh] overflow-y-auto flex-col items-center rounded-[16px] text-center animate-cartoon-pop-in ${
+              isPc ? 'max-w-[410px] gap-3.5 p-6' : 'max-w-[335px] gap-2.5 p-4'
+            }`}
             style={{
               backgroundColor: '#232856',
               backgroundImage: PURPLE_DOT_PATTERN,
@@ -442,9 +444,9 @@ export const GameModeMatchHud = memo(function GameModeMatchHud({
             }}
           >
             <h2
-              className={`font-cartoon text-[32px] font-extrabold italic uppercase tracking-wider ${
+              className={`font-cartoon font-extrabold italic uppercase tracking-wider ${
                 didLocalPlayerWin ? 'text-[#FFD147]' : 'text-rose-400'
-              }`}
+              } ${isPc ? 'text-[32px]' : 'text-[23px]'}`}
               style={{
                 WebkitTextStroke: '3px #0B0D18',
                 paintOrder: 'stroke fill',
@@ -454,13 +456,15 @@ export const GameModeMatchHud = memo(function GameModeMatchHud({
               {didLocalPlayerWin ? 'Victory!' : 'Defeat'}
             </h2>
 
-            <p className="font-cartoon text-[15px] font-bold text-white">
+            <p className={`font-cartoon font-bold text-white ${isPc ? 'text-[15px]' : 'text-[13px]'}`}>
               Winner: <span className="text-[#FFD147]">{matchEnded.winnerName}</span>
             </p>
 
             {didLocalPlayerWin && (
               <div
-                className="rounded-[9px] px-4 py-2 font-cartoon text-[16px] font-extrabold uppercase tracking-wide text-[#0B0D18]"
+                className={`rounded-[9px] font-cartoon font-extrabold uppercase tracking-wide text-[#0B0D18] ${
+                  isPc ? 'px-4 py-2 text-[16px]' : 'px-3 py-1.5 text-[13px]'
+                }`}
                 style={{
                   backgroundColor: '#FFCC33',
                   border: '2px solid #0B0D18',
@@ -472,7 +476,9 @@ export const GameModeMatchHud = memo(function GameModeMatchHud({
             )}
 
             <div
-              className="w-full rounded-[10px] px-4 py-2.5 font-cartoon text-[13.5px] font-bold text-slate-200"
+              className={`w-full rounded-[10px] font-cartoon font-bold text-slate-200 ${
+                isPc ? 'px-4 py-2.5 text-[13.5px]' : 'px-3 py-2 text-[12px]'
+              }`}
               style={{
                 backgroundColor: '#121633',
                 border: '2px solid #0B0D18',
@@ -488,7 +494,9 @@ export const GameModeMatchHud = memo(function GameModeMatchHud({
             <button
               type="button"
               onClick={onExitMatch}
-              className="mt-1 cursor-pointer rounded-[9px] px-6 py-2.5 font-cartoon text-[15px] font-extrabold italic uppercase tracking-wider text-[#0B0D18] transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
+              className={`mt-0.5 cursor-pointer rounded-[9px] font-cartoon font-extrabold italic uppercase tracking-wider text-[#0B0D18] transition-transform hover:-translate-y-0.5 active:translate-y-0.5 ${
+                isPc ? 'px-6 py-2.5 text-[15px]' : 'px-5 py-2 text-[13px]'
+              }`}
               style={{
                 backgroundColor: '#FFCC33',
                 border: '2.5px solid #0B0D18',

@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  getPixelBeamScrollTexture,
+  getPixelMandalaTexture,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+} from './robloxVfxCore';
 
 export interface WorldSpawnPoint {
   id: string;
@@ -56,8 +62,8 @@ interface ActiveSpawnPulse {
 }
 
 /**
- * Renders subtle animated cartoon ground spawn beacons at the 3 world spawn points,
- * plus a crisp ground arrival pulse whenever a player spawns or respawns.
+ * Renders crisp pixel-rune ground spawn beacons + Roblox particle sparks and flared
+ * arrival pillars whenever a player spawns or respawns.
  */
 export class SpawnPadVfxSystem {
   public readonly group = new THREE.Group();
@@ -65,41 +71,51 @@ export class SpawnPadVfxSystem {
   private readonly pads: PadBeacon[] = [];
   private readonly pulses: ActiveSpawnPulse[] = [];
   private readonly pulsePool: ActiveSpawnPulse[] = [];
+  private readonly particles = new RobloxParticlePool(96, THREE.AdditiveBlending, 5);
+  private readonly impactMeshes = new RobloxImpactMeshPool(0, 6);
 
   private readonly outerRingGeo = new THREE.RingGeometry(1.06, 1.24, 24);
   private readonly innerRingGeo = new THREE.RingGeometry(0.62, 0.75, 16);
-  private readonly coreDiscGeo = new THREE.CircleGeometry(0.56, 20);
+  private readonly coreDiscGeo = new THREE.PlaneGeometry(1.4, 1.4);
   private readonly moteGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
   private readonly pulseRingGeo = new THREE.RingGeometry(0.45, 0.92, 24);
-  private readonly pulseColGeo = new THREE.CylinderGeometry(0.75, 1.05, 3.2, 20, 1, true);
+  private readonly pulseColGeo = new THREE.CylinderGeometry(0.75, 1.05, 3.4, 20, 1, true);
 
   private readonly outerRingMat = new THREE.MeshBasicMaterial({
     color: '#63D6FF',
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.62,
     side: THREE.DoubleSide,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly innerRingMat = new THREE.MeshBasicMaterial({
     color: '#C9F4FF',
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.56,
     side: THREE.DoubleSide,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly coreDiscMat = new THREE.MeshBasicMaterial({
-    color: '#2B9EFF',
+    map: getPixelMandalaTexture(),
+    color: '#46BFFF',
     transparent: true,
-    opacity: 0.18,
+    opacity: 0.34,
     side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly moteMat = new THREE.MeshBasicMaterial({
     color: '#AEEFFF',
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.85,
+    toneMapped: false,
   });
 
+  private readonly _pPos = new THREE.Vector3();
+  private readonly _pVel = new THREE.Vector3();
   private time = 0;
 
   constructor(showPads = true) {
@@ -107,6 +123,8 @@ export class SpawnPadVfxSystem {
     this.innerRingGeo.rotateX(-Math.PI / 2);
     this.coreDiscGeo.rotateX(-Math.PI / 2);
     this.pulseRingGeo.rotateX(-Math.PI / 2);
+
+    this.group.add(this.particles.mesh, this.impactMeshes.group);
 
     if (!showPads) return;
 
@@ -118,7 +136,7 @@ export class SpawnPadVfxSystem {
       const innerRing = new THREE.Mesh(this.innerRingGeo, this.innerRingMat);
       innerRing.position.y = 0.004;
       const coreDisc = new THREE.Mesh(this.coreDiscGeo, this.coreDiscMat);
-      coreDisc.position.y = 0.002;
+      coreDisc.position.y = 0.003;
       root.add(coreDisc, outerRing, innerRing);
 
       const motes: THREE.Mesh[] = [];
@@ -155,19 +173,22 @@ export class SpawnPadVfxSystem {
       opacity: 0.9,
       side: THREE.DoubleSide,
       depthWrite: false,
+      toneMapped: false,
     });
     const ring = new THREE.Mesh(this.pulseRingGeo, ringMat);
 
     const colMat = new THREE.MeshBasicMaterial({
+      map: getPixelBeamScrollTexture(),
       color: '#63D6FF',
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.45,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
     const column = new THREE.Mesh(this.pulseColGeo, colMat);
-    column.position.y = 1.6;
+    column.position.y = 1.7;
     root.add(ring, column);
     this.group.add(root);
 
@@ -186,23 +207,50 @@ export class SpawnPadVfxSystem {
     const p = this.acquirePulse();
     p.root.position.set(x, 0.025, z);
     p.ring.scale.setScalar(0.5);
-    p.ringMat.opacity = 0.9;
+    p.ringMat.opacity = 0.92;
     p.column.scale.set(1, 0.85, 1);
-    p.colMat.opacity = 0.34;
+    p.colMat.opacity = 0.46;
     p.elapsed = 0;
     p.duration = 0.95;
     p.root.visible = true;
     this.pulses.push(p);
+
+    this._pPos.set(x, 0.04, z);
+    this.impactMeshes.spawnShockRing(this._pPos, '#7CE4FF', 0.35, 2.5, 1.0, 0.38, 1.9);
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2 + Math.random() * 0.25;
+      const spd = 1.8 + Math.random() * 2.2;
+      this._pPos.set(x + Math.cos(ang) * 0.45, 0.12 + Math.random() * 0.4, z + Math.sin(ang) * 0.45);
+      this._pVel.set(Math.cos(ang) * spd, 2.2 + Math.random() * 2.8, Math.sin(ang) * spd);
+      this.particles.emit({
+        sprite: i % 3 === 0 ? 'diamond' : 'spark',
+        pos: this._pPos,
+        vel: this._pVel,
+        colorStart: '#E2F8FF',
+        colorEnd: '#38BDF8',
+        glow: 2.1,
+        sizeStart: 0.22,
+        sizeEnd: 0.04,
+        opacityStart: 0.95,
+        opacityEnd: 0,
+        life: 0.45 + Math.random() * 0.22,
+        drag: 2.4,
+        velocityStretch: 0.14,
+      });
+    }
   }
 
   public update(dt: number): void {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
+    this.particles.update(safeDt);
+    this.impactMeshes.update(safeDt);
 
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
       pad.outerRing.rotation.y = this.time * 0.45 + i;
       pad.innerRing.rotation.y = -this.time * 0.85 - i;
+      pad.coreDisc.rotation.y = this.time * 0.32;
       const pulse = 1 + Math.sin(this.time * 2.6 + i * 1.3) * 0.045;
       pad.coreDisc.scale.setScalar(pulse);
 
@@ -231,8 +279,9 @@ export class SpawnPadVfxSystem {
       p.ring.scale.setScalar(0.55 + easeOut * 2.15);
       p.ringMat.opacity = (1 - t) * 0.88;
 
-      p.column.scale.set(1 - t * 0.45, 0.85 + t * 0.4, 1 - t * 0.45);
-      p.colMat.opacity = (1 - t) * 0.34;
+      p.column.scale.set(1 - t * 0.45, 0.85 + t * 0.45, 1 - t * 0.45);
+      p.column.rotation.y += safeDt * 1.6;
+      p.colMat.opacity = (1 - t) * 0.46;
 
       if (p.elapsed >= p.duration) {
         this.pulses.splice(i, 1);
@@ -243,6 +292,8 @@ export class SpawnPadVfxSystem {
   }
 
   public dispose(): void {
+    this.particles.dispose();
+    this.impactMeshes.dispose();
     while (this.pulses.length > 0) {
       const p = this.pulses.pop();
       if (p) {
@@ -281,59 +332,64 @@ function easeInOutQuad(t: number): number {
 }
 
 /**
- * Pooled, zero-GC blue energy orb VFX used for Spawn (1.0s materialization: large orb
- * contracts & dissipates inward) and Death (dissolution: small core expands & absorbs
- * outward) animations.
+ * Pooled, zero-GC HDR blue pixel-energy transition orb for Spawn & Death states.
  */
 export class BlueOrbTransitionVfx {
   public readonly group = new THREE.Group();
 
-  private readonly coreGeo = new THREE.SphereGeometry(0.56, 22, 16);
-  private readonly shellGeo = new THREE.SphereGeometry(0.92, 24, 18);
-  private readonly ringGeo = new THREE.TorusGeometry(0.92, 0.032, 10, 40);
+  private readonly coreGeo = new THREE.SphereGeometry(0.56, 20, 14);
+  private readonly shellGeo = new THREE.SphereGeometry(0.92, 22, 16);
+  private readonly ringGeo = new THREE.TorusGeometry(0.92, 0.036, 10, 36);
   private readonly moteGeo = new THREE.OctahedronGeometry(0.068, 0);
 
   private readonly coreMat = new THREE.MeshBasicMaterial({
-    color: '#9BEBFF',
+    color: '#B8F2FF',
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly shellMat = new THREE.MeshBasicMaterial({
-    color: '#2584FF',
+    map: getPixelBeamScrollTexture(),
+    color: '#3296FF',
     transparent: true,
     opacity: 0,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly ringAMat = new THREE.MeshBasicMaterial({
-    color: '#63D6FF',
+    color: '#7CE4FF',
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly ringBMat = new THREE.MeshBasicMaterial({
-    color: '#3B82F6',
+    color: '#4D96FF',
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   private readonly moteMat = new THREE.MeshBasicMaterial({
-    color: '#BEEFFF',
+    color: '#D4F5FF',
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
 
   private readonly coreMesh: THREE.Mesh;
   private readonly shellMesh: THREE.Mesh;
   private readonly ringA: THREE.Mesh;
   private readonly ringB: THREE.Mesh;
+  private readonly particles = new RobloxParticlePool(48, THREE.AdditiveBlending, 5);
   private readonly motes: Array<{
     mesh: THREE.Mesh;
     phase: number;
@@ -341,6 +397,9 @@ export class BlueOrbTransitionVfx {
     speed: number;
   }> = [];
 
+  private readonly _pPos = new THREE.Vector3();
+  private readonly _pVel = new THREE.Vector3();
+  private emitTimer = 0;
   private spinTime = 0;
 
   constructor() {
@@ -353,7 +412,13 @@ export class BlueOrbTransitionVfx {
     this.ringA.rotation.x = Math.PI * 0.34;
     this.ringB.rotation.set(-Math.PI * 0.28, Math.PI * 0.25, 0);
 
-    this.group.add(this.shellMesh, this.coreMesh, this.ringA, this.ringB);
+    this.group.add(
+      this.shellMesh,
+      this.coreMesh,
+      this.ringA,
+      this.ringB,
+      this.particles.mesh,
+    );
 
     for (let i = 0; i < 14; i++) {
       const mesh = new THREE.Mesh(this.moteGeo, this.moteMat);
@@ -369,6 +434,7 @@ export class BlueOrbTransitionVfx {
 
   public hide(): void {
     this.group.visible = false;
+    this.particles.clear();
   }
 
   public update(
@@ -381,22 +447,19 @@ export class BlueOrbTransitionVfx {
   ): void {
     const t = THREE.MathUtils.clamp(progress01, 0, 1);
     if (t >= 1) {
-      this.group.visible = false;
+      this.hide();
       return;
     }
 
+    const safeDt = Math.min(dt, 0.05);
     this.group.visible = true;
     this.group.position.set(centerX, centerY, centerZ);
-    this.spinTime += Math.min(dt, 0.05);
+    this.spinTime += safeDt;
 
-    // Opposite envelopes:
-    // - spawn (materialization): orb starts full & radiant (u = 1), contracts inward as hero materializes (u -> 0)
-    // - death (dissolution): orb grows outward from core (u = 0 -> 1), absorbing hero, peaking & dispersing at t = 1
     const u = mode === 'spawn' ? 1 - t : t;
     const sizeCurve = mode === 'spawn' ? easeInOutQuad(u) : easeOutCubic(u);
     const orbScale = 0.08 + 1.12 * sizeCurve;
 
-    // Visibility fade so neither end pops abruptly
     const endFade =
       mode === 'spawn'
         ? Math.sin(Math.min(1, t * 4.5) * Math.PI * 0.5) * Math.pow(1 - t, 0.68)
@@ -405,10 +468,11 @@ export class BlueOrbTransitionVfx {
 
     const pulse = 1 + Math.sin(this.spinTime * 9.5) * 0.055;
     this.coreMesh.scale.setScalar(orbScale * pulse);
-    this.shellMesh.scale.setScalar(orbScale * (1.04 + Math.cos(this.spinTime * 7.2) * 0.04));
+    this.shellMesh.scale.setScalar(orbScale * (1.06 + Math.cos(this.spinTime * 7.2) * 0.04));
+    this.shellMesh.rotation.y += safeDt * 1.8;
 
-    this.coreMat.opacity = 0.88 * endFade;
-    this.shellMat.opacity = 0.44 * endFade;
+    this.coreMat.opacity = 0.92 * endFade;
+    this.shellMat.opacity = 0.54 * endFade;
 
     const ringScale = orbScale * (1.06 + (1 - sizeCurve) * 0.14);
     this.ringA.scale.setScalar(ringScale);
@@ -419,10 +483,10 @@ export class BlueOrbTransitionVfx {
     this.ringB.rotation.z = -this.spinTime * 2.3 * spinDir;
     this.ringB.rotation.x = -Math.PI * 0.28 + Math.sin(this.spinTime * 2.0) * 0.22;
 
-    this.ringAMat.opacity = 0.72 * endFade;
-    this.ringBMat.opacity = 0.54 * endFade;
+    this.ringAMat.opacity = 0.78 * endFade;
+    this.ringBMat.opacity = 0.58 * endFade;
 
-    this.moteMat.opacity = 0.92 * endFade;
+    this.moteMat.opacity = 0.94 * endFade;
     const moteRadiusBase = 0.16 + 1.24 * Math.pow(u, 0.85);
     for (let i = 0; i < this.motes.length; i++) {
       const m = this.motes[i];
@@ -433,9 +497,35 @@ export class BlueOrbTransitionVfx {
       m.mesh.rotation.set(this.spinTime * 3 + i, ang, 0);
       m.mesh.scale.setScalar((0.65 + 0.5 * u) * Math.max(0.2, endFade));
     }
+
+    this.emitTimer += safeDt;
+    if (this.emitTimer >= 0.045) {
+      this.emitTimer = 0;
+      const ang = Math.random() * Math.PI * 2;
+      const r = orbScale * (0.65 + Math.random() * 0.5);
+      this._pPos.set(Math.cos(ang) * r, (Math.random() - 0.5) * orbScale * 1.2, Math.sin(ang) * r);
+      const speed = mode === 'spawn' ? -1.4 : 1.7;
+      this._pVel.copy(this._pPos).normalize().multiplyScalar(speed);
+      this.particles.emit({
+        sprite: Math.random() < 0.5 ? 'spark' : 'diamond',
+        pos: this._pPos,
+        vel: this._pVel,
+        colorStart: '#E2F8FF',
+        colorEnd: '#38BDF8',
+        glow: 2.0,
+        sizeStart: 0.19,
+        sizeEnd: 0.03,
+        opacityStart: 0.9 * endFade,
+        opacityEnd: 0,
+        life: 0.28,
+        drag: 1.5,
+      });
+    }
+    this.particles.update(safeDt);
   }
 
   public dispose(): void {
+    this.particles.dispose();
     this.coreGeo.dispose();
     this.shellGeo.dispose();
     this.ringGeo.dispose();

@@ -258,6 +258,26 @@ const VALID_CC_KINDS = new Set<string>([
   'clear',
 ]);
 
+const HARD_CC_KINDS = new Set<string>([
+  'external-control',
+  'external-pose',
+  'paralyze',
+  'mind-control-paralyze',
+  'pain',
+  'clones',
+  'agatha-drain',
+]);
+
+const VALID_HEAL_SOURCES = new Set<string>([
+  'potion',
+  'forcefield-protection',
+  'agatha-drain',
+  'supreme-drain',
+  'phoenix-heal',
+  'white-phoenix',
+  'regenerative',
+]);
+
 interface ActiveCcEntry {
   expiresAtMs: number;
   packet: CombatCrowdControlPacket;
@@ -265,6 +285,7 @@ interface ActiveCcEntry {
 
 interface ServerPlayer {
   playerId: string;
+  sessionId?: string;
   reconnectToken: string;
   socketId: string;
   disconnectGraceTimer?: ReturnType<typeof setTimeout>;
@@ -287,6 +308,12 @@ interface ServerPlayer {
   phaseImmuneUntilMs: number;
   phaseImmuneCooldownUntilMs: number;
   lastRespawnAtMs: number;
+  lastPhoenixReviveAtMs: number;
+  lastDesyncSyncAtMs: number;
+  ccLockedUntilMs: number;
+  damageWindowStartMs: number;
+  damageWindowTotal: number;
+  lastPotionHealAtMs: number;
   shieldKind: RemoteShieldKind;
   shieldRemaining: number;
   shieldExpiresAtMs: number;
@@ -511,6 +538,10 @@ function finishMatch(
   room.winnerPlayerIds = [...winnerPlayerIds];
   room.winnerName = winnerName;
   room.matchRewardGranted = true;
+  for (const winPid of winnerPlayerIds) {
+    const winner = room.players.get(winPid);
+    creditSessionCoins(winner?.sessionId, MATCH_REWARD_COINS);
+  }
 
   const event: MatchEndedEvent = {
     mode: room.mode,
@@ -827,17 +858,41 @@ function applyServerDamage(
   if (target.hp <= 0 && target.alive) {
     target.hp = 0;
     target.alive = false;
+    target.ccLockedUntilMs = 0;
+    target.invulnerable = false;
+    target.phaseImmuneUntilMs = 0;
+    target.phaseImmuneCooldownUntilMs = 0;
     target.shieldKind = null;
     target.shieldRemaining = 0;
+    target.shieldExpiresAtMs = 0;
     clearPlayerStolenAbilities(target);
+    target.serverSeq += 1;
     target.lastMotion = {
       ...target.lastMotion,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      localForward: 0,
+      localRight: 0,
+      turnVelocity: 0,
+      sprinting: false,
+      flying: false,
+      superSpeed: false,
+      invisible: false,
+      darkholdOpen: false,
+      crownMode: false,
+      wingsVisible: false,
+      swordHeld: false,
+      ritualPhase: 'idle',
+      sustainedFlags: 0,
+      phaseImmune: false,
       hp: 0,
       dead: true,
       ragdoll: true,
       shieldKind: null,
       stolenAbilityId: null,
       stolenAbilityIds: [],
+      seq: target.serverSeq,
     };
     killed = true;
     clearCasterCrowdControls(io, room, target);
@@ -850,6 +905,7 @@ function applyServerDamage(
       if (killer) {
         killer.kills += 1;
         recordMatchElimination(io, room, killer, target, nowMs);
+        creditSessionCoins(killer.sessionId, 25);
         if (killer.alive && killer.hp < killer.maxHp) {
           killer.hp = Math.min(killer.maxHp, killer.hp + 60);
           killer.lastMotion = { ...killer.lastMotion, hp: killer.hp };
@@ -873,6 +929,23 @@ function applyServerDamage(
     };
   }
 
+  if (killed) {
+    emitToMap(
+      io,
+      room,
+      target.mapId,
+      'player:state',
+      {
+        ...target.lastMotion,
+        justJumped: false,
+        landImpactSpeed: 0,
+        playerId: target.playerId,
+        mapId: target.mapId,
+        serverTimeMs: nowMs,
+      },
+      target.socketId,
+    );
+  }
   emitToMap(io, room, target.mapId, 'combat:vitals', buildVitalsEvent(target, nowMs));
   if (killed) {
     io.to(room.code).emit('room:update', buildRoomSnapshot(room, nowMs));
@@ -883,6 +956,32 @@ function applyServerDamage(
     shieldBroken,
     killed,
   };
+}
+
+function refreshPlayerCcLock(
+  room: ServerRoom,
+  targetPlayerId: string,
+  nowMs = Date.now(),
+): void {
+  const target = room.players.get(targetPlayerId);
+  if (!target) return;
+  let maxUntil = 0;
+  for (const other of room.players.values()) {
+    for (const entry of other.activeCcEntries.values()) {
+      if (entry.packet.targetPlayerId !== targetPlayerId || entry.expiresAtMs <= nowMs) {
+        continue;
+      }
+      const isHard =
+        HARD_CC_KINDS.has(entry.packet.kind) ||
+        (entry.packet.kind === 'forcefield' &&
+          (entry.packet.forcefieldMode === 'locked' ||
+            entry.packet.forcefieldMode === 'suffocation'));
+      if (isHard && entry.expiresAtMs > maxUntil) {
+        maxUntil = entry.expiresAtMs;
+      }
+    }
+  }
+  target.ccLockedUntilMs = maxUntil;
 }
 
 function clearCasterCrowdControls(
@@ -909,6 +1008,9 @@ function clearCasterCrowdControls(
     emitToMap(io, room, mapId, 'combat:cc', clearPacket);
   }
   caster.activeCcEntries.clear();
+  for (const targetPlayerId of notifiedTargets) {
+    refreshPlayerCcLock(room, targetPlayerId, nowMs);
+  }
 }
 
 function clearTargetCrowdControls(
@@ -918,6 +1020,9 @@ function clearTargetCrowdControls(
 ): void {
   const nowMs = Date.now();
   const targetPlayer = room.players.get(targetPlayerId);
+  if (targetPlayer) {
+    targetPlayer.ccLockedUntilMs = 0;
+  }
   for (const other of room.players.values()) {
     if (other.activeCcEntries.size === 0) continue;
     let deletedAny = false;
@@ -1186,6 +1291,9 @@ interface SessionRecord {
   sessionId: string;
   state: ValidatedGameState;
   lastTouchedMs: number;
+  initialHydrated?: boolean;
+  soloCoinWindowStartMs: number;
+  soloCoinsInWindow: number;
 }
 
 const sessionStore = new Map<string, SessionRecord>();
@@ -1237,13 +1345,37 @@ function getOrCreateSession(sessionId: string): SessionRecord {
       sessionStore.delete(oldestKey);
     }
   }
+  const now = Date.now();
   const created: SessionRecord = {
     sessionId,
     state: createDefaultState(),
-    lastTouchedMs: Date.now(),
+    lastTouchedMs: now,
+    initialHydrated: false,
+    soloCoinWindowStartMs: now,
+    soloCoinsInWindow: 0,
   };
   sessionStore.set(sessionId, created);
   return created;
+}
+
+function creditSessionCoins(sessionId: string | undefined, amount: number): void {
+  if (
+    !sessionId ||
+    !SESSION_ID_PATTERN.test(sessionId) ||
+    !Number.isFinite(amount) ||
+    amount <= 0
+  ) {
+    return;
+  }
+  const record = sessionStore.get(sessionId);
+  if (!record) return;
+  const now = Date.now();
+  record.state = {
+    ...record.state,
+    coins: Math.min(MAX_COINS, record.state.coins + Math.floor(amount)),
+    updatedAtMs: now,
+  };
+  record.lastTouchedMs = now;
 }
 
 function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
@@ -1252,9 +1384,11 @@ function clampFinite(value: unknown, min: number, max: number, fallback: number)
 }
 
 function validateAndMergeState(
-  prev: ValidatedGameState,
+  record: SessionRecord,
   payload: unknown,
+  nowMs = Date.now(),
 ): ValidatedGameState {
+  const prev = record.state;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return prev;
   }
@@ -1268,10 +1402,13 @@ function validateAndMergeState(
 
   const maxHp = CHARACTER_MAX_HP[nextCharId] ?? 250;
 
+  const canInitialHydrate =
+    !record.initialHydrated && prev.coins === 0 && prev.unlockedSkins.length === 0;
   const nextUnlockedSet = new Set<string>(prev.unlockedSkins);
   if (Array.isArray(input.unlockedSkins)) {
     for (const skin of input.unlockedSkins) {
-      if (typeof skin === 'string' && ALL_VALID_SKIN_IDS.has(skin)) {
+      if (typeof skin !== 'string' || !ALL_VALID_SKIN_IDS.has(skin)) continue;
+      if (canInitialHydrate || (SKIN_PRICES[skin] ?? 0) === 0) {
         nextUnlockedSet.add(skin);
       }
     }
@@ -1280,21 +1417,29 @@ function validateAndMergeState(
   let nextCoins = prev.coins;
   if (typeof input.coins === 'number' && Number.isFinite(input.coins)) {
     const requestedCoins = Math.floor(clampFinite(input.coins, 0, MAX_COINS, prev.coins));
-    // Guard against abrupt unearned coin inflation while allowing legitimate kill payouts & purchases
     const delta = requestedCoins - prev.coins;
-    if (delta <= 1250) {
+    if (delta <= 0) {
       nextCoins = requestedCoins;
-    } else if (prev.coins === 0 && requestedCoins <= 5000) {
-      // Initial client localStorage restore on fresh session boot
+    } else if (canInitialHydrate && requestedCoins <= 1500) {
       nextCoins = requestedCoins;
+    } else if (delta <= 200) {
+      if (nowMs - record.soloCoinWindowStartMs >= 10_000) {
+        record.soloCoinWindowStartMs = nowMs;
+        record.soloCoinsInWindow = 0;
+      }
+      if (record.soloCoinsInWindow + delta <= 600) {
+        record.soloCoinsInWindow += delta;
+        nextCoins = requestedCoins;
+      }
     }
   }
+  record.initialHydrated = true;
 
-  // Enforce skin purchase deduction if a priced skin was just unlocked
+  // Enforce skin purchase deduction strictly against authoritative session coins
   if (typeof input.purchaseSkinId === 'string' && ALL_VALID_SKIN_IDS.has(input.purchaseSkinId)) {
     const price = SKIN_PRICES[input.purchaseSkinId] ?? 0;
-    if (!prev.unlockedSkins.includes(input.purchaseSkinId) && prev.coins >= price) {
-      nextCoins = Math.max(0, prev.coins - price);
+    if (!nextUnlockedSet.has(input.purchaseSkinId) && nextCoins >= price) {
+      nextCoins = Math.max(0, nextCoins - price);
       nextUnlockedSet.add(input.purchaseSkinId);
     }
   }
@@ -1450,6 +1595,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           isPrivate?: boolean;
           mode?: GameModeKind;
           teamSize?: TeamSizeOption;
+          sessionId?: string;
         },
         ack?: (res: RoomAckResult) => void,
       ) => {
@@ -1509,10 +1655,18 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
               ? teamSize * 2
               : resolveValidMaxPlayers(payload?.maxPlayers);
         const isPrivate = Boolean(payload?.isPrivate);
+        const playerSessionId =
+          typeof payload?.sessionId === 'string' && SESSION_ID_PATTERN.test(payload.sessionId)
+            ? payload.sessionId
+            : undefined;
+        if (playerSessionId) {
+          getOrCreateSession(playerSessionId);
+        }
 
         const now = Date.now();
         const player: ServerPlayer = {
           playerId,
+          sessionId: playerSessionId,
           reconnectToken,
           socketId: socket.id,
           name: playerName,
@@ -1534,6 +1688,12 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           phaseImmuneUntilMs: 0,
           phaseImmuneCooldownUntilMs: 0,
           lastRespawnAtMs: 0,
+          lastPhoenixReviveAtMs: 0,
+          lastDesyncSyncAtMs: 0,
+          ccLockedUntilMs: 0,
+          damageWindowStartMs: now,
+          damageWindowTotal: 0,
+          lastPotionHealAtMs: 0,
           shieldKind: null,
           shieldRemaining: 0,
           shieldExpiresAtMs: 0,
@@ -1624,6 +1784,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           characterId?: string;
           skinId?: string | null;
           mapId?: MapId;
+          sessionId?: string;
         },
         ack?: (res: RoomAckResult) => void,
       ) => {
@@ -1720,6 +1881,13 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         const skinId = resolveValidSkinId(characterId, payload?.skinId);
         const maxHp = CHARACTER_MAX_HP[characterId] ?? 250;
         const now = Date.now();
+        const playerSessionId =
+          typeof payload?.sessionId === 'string' && SESSION_ID_PATTERN.test(payload.sessionId)
+            ? payload.sessionId
+            : undefined;
+        if (playerSessionId) {
+          getOrCreateSession(playerSessionId);
+        }
 
         const assignedTeam = assignTeamForPlayer(room);
         const joinedMapId: MapId =
@@ -1730,6 +1898,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
               : room.mapId;
         const player: ServerPlayer = {
           playerId,
+          sessionId: playerSessionId,
           reconnectToken,
           socketId: socket.id,
           name: playerName,
@@ -1751,6 +1920,12 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           phaseImmuneUntilMs: 0,
           phaseImmuneCooldownUntilMs: 0,
           lastRespawnAtMs: 0,
+          lastPhoenixReviveAtMs: 0,
+          lastDesyncSyncAtMs: 0,
+          ccLockedUntilMs: 0,
+          damageWindowStartMs: now,
+          damageWindowTotal: 0,
+          lastPotionHealAtMs: 0,
           shieldKind: null,
           shieldRemaining: 0,
           shieldExpiresAtMs: 0,
@@ -1964,6 +2139,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
 
         player.inSelector = true;
         player.alive = false;
+        player.ccLockedUntilMs = 0;
         player.kills = 0;
         player.hp = player.maxHp;
         player.spawnProtected = true;
@@ -2159,6 +2335,8 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       const player = room?.players.get(playerId);
       if (!room || !player || player.socketId !== socket.id) return;
       if (room.mode !== 'classic') return;
+      // Dead players cannot switch maps to bypass death/respawn
+      if (!player.inSelector && !player.alive) return;
 
       const rawMap =
         rawPayload &&
@@ -2175,13 +2353,22 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       clearVampireAbsorbForPlayer(io, room, player.playerId);
 
       player.mapId = nextMapId;
+      player.ccLockedUntilMs = 0;
       player.lastSeq = 0;
       player.serverSeq += 1;
-      player.hp = player.maxHp;
-      player.alive = !player.inSelector;
-      player.spawnProtected = true;
-      player.spawnProtectedUntilMs = now + SPAWN_PROTECTION_MS;
-      player.invulnerable = player.inSelector;
+      if (player.inSelector) {
+        player.hp = player.maxHp;
+        player.alive = false;
+        player.spawnProtected = true;
+        player.spawnProtectedUntilMs = now + SPAWN_PROTECTION_MS;
+        player.invulnerable = true;
+      } else {
+        // Preserve mid-combat HP & avoid granting free full-heal / fresh spawn protection
+        player.hp = Math.max(1, Math.min(player.maxHp, player.hp));
+        player.alive = true;
+        player.spawnProtected = now < player.spawnProtectedUntilMs;
+        player.invulnerable = false;
+      }
       player.phaseImmuneUntilMs = 0;
       player.phaseImmuneCooldownUntilMs = 0;
       player.shieldKind = null;
@@ -2194,7 +2381,8 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         ...buildDefaultMotion(player.characterId, player.skinId),
         hp: player.hp,
         inSelector: player.inSelector,
-        dead: false,
+        dead: !player.inSelector && !player.alive,
+        spawnProtected: player.spawnProtected,
         seq: player.serverSeq,
       };
 
@@ -2533,22 +2721,40 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       }
 
       const activeStolenIds = getActiveStolenAbilityIds(player, now);
+      const isDeadState = !player.inSelector && !player.alive;
+
+      // Never let a dead player's client overwrite authoritative death coordinates/yaw
+      if (!isDeadState) {
+        player.x = sanitized.x;
+        player.y = sanitized.y;
+        player.z = sanitized.z;
+        player.yaw = sanitized.yaw;
+      } else {
+        if (!sanitized.dead && now - player.lastDesyncSyncAtMs >= 200) {
+          player.lastDesyncSyncAtMs = now;
+          socket.emit('combat:vitals', buildVitalsEvent(player, now));
+        }
+      }
+      if (!player.inSelector && player.alive && sanitized.dead && now - player.lastRespawnAtMs < 1800) {
+        if (now - player.lastDesyncSyncAtMs >= 200) {
+          player.lastDesyncSyncAtMs = now;
+          socket.emit('combat:vitals', buildVitalsEvent(player, now));
+        }
+      }
 
       player.lastStateAtMs = now;
-      player.x = sanitized.x;
-      player.y = sanitized.y;
-      player.z = sanitized.z;
-      player.yaw = sanitized.yaw;
       player.invulnerable =
         player.inSelector || (player.alive && player.phaseImmuneUntilMs > now);
       player.spawnProtected = now < player.spawnProtectedUntilMs;
-
-      const isDeadState = !player.inSelector && !player.alive;
 
       // Authoritative fields override client values before storing/relaying
       player.serverSeq += 1;
       const authoritativeMotion: PlayerMotionPacket = {
         ...sanitized,
+        x: isDeadState ? player.x : sanitized.x,
+        y: isDeadState ? player.y : sanitized.y,
+        z: isDeadState ? player.z : sanitized.z,
+        yaw: isDeadState ? player.yaw : sanitized.yaw,
         justJumped: false,
         landImpactSpeed: 0,
         vx: isDeadState ? 0 : sanitized.vx,
@@ -2609,8 +2815,24 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       if (!checkSocketActionRate(`vfx:${socket.id}`, 240, 1000)) return;
       if (!rawVfx || typeof rawVfx !== 'object' || Array.isArray(rawVfx)) return;
       const v = rawVfx as Partial<AbilityVfxPacket>;
+      const isPhoenixReviveVfx = v.abilityId === 'phoenix-revive';
       if (player.inSelector && v.kind !== 'respawn') return;
-      if (!player.alive && v.kind !== 'death' && v.kind !== 'respawn') return;
+      if (
+        !player.alive &&
+        v.kind !== 'death' &&
+        v.kind !== 'respawn' &&
+        !(isPhoenixReviveVfx && now - player.lastRespawnAtMs < 1500)
+      ) {
+        return;
+      }
+      if (
+        now < player.ccLockedUntilMs &&
+        v.kind !== 'death' &&
+        v.kind !== 'respawn' &&
+        v.stage !== 'stop'
+      ) {
+        return;
+      }
 
       if (
         typeof v.originX !== 'number' ||
@@ -2624,6 +2846,22 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       }
 
       if (typeof v.kind !== 'string' || !VALID_VFX_KINDS.has(v.kind)) return;
+
+      let originX = clampFinite(v.originX, -WORLD_POS_BOUND, WORLD_POS_BOUND, player.x);
+      let originY = clampFinite(v.originY, -20, 180, player.y);
+      let originZ = clampFinite(v.originZ, -WORLD_POS_BOUND, WORLD_POS_BOUND, player.z);
+      if (v.kind !== 'teleport' && v.kind !== 'respawn' && !isPhoenixReviveVfx) {
+        const dx = originX - player.x;
+        const dy = originY - player.y;
+        const dz = originZ - player.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 42 && dist > 0) {
+          const s = 42 / dist;
+          originX = player.x + dx * s;
+          originY = player.y + dy * s;
+          originZ = player.z + dz * s;
+        }
+      }
 
       player.lastVfxAtMs = now;
       const packet: AbilityVfxPacket = {
@@ -2663,9 +2901,9 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           typeof v.scale === 'number' && Number.isFinite(v.scale)
             ? clampFinite(v.scale, 0.2, 5.0, 1.0)
             : undefined,
-        originX: clampFinite(v.originX, -WORLD_POS_BOUND, WORLD_POS_BOUND, player.x),
-        originY: clampFinite(v.originY, -20, 180, player.y),
-        originZ: clampFinite(v.originZ, -WORLD_POS_BOUND, WORLD_POS_BOUND, player.z),
+        originX,
+        originY,
+        originZ,
         targetX:
           typeof v.targetX === 'number' && Number.isFinite(v.targetX)
             ? clampFinite(v.targetX, -WORLD_POS_BOUND, WORLD_POS_BOUND, player.x)
@@ -2700,7 +2938,8 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       if (!attacker || !attacker.alive || attacker.inSelector) return;
 
       const now = Date.now();
-      if (!checkSocketActionRate(`hit:${socket.id}`, 180, 1000)) return;
+      if (now < attacker.ccLockedUntilMs) return;
+      if (!checkSocketActionRate(`hit:${socket.id}`, 120, 1000)) return;
       if (!rawHit || typeof rawHit !== 'object' || Array.isArray(rawHit)) return;
       const hit = rawHit as Partial<CombatHitRequest>;
 
@@ -2713,7 +2952,9 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         !target.alive ||
         target.inSelector ||
         target.mapId !== attacker.mapId ||
-        now < target.spawnProtectedUntilMs
+        now < target.spawnProtectedUntilMs ||
+        target.invulnerable ||
+        target.shieldKind === 'magneto-shield'
       ) {
         return;
       }
@@ -2724,14 +2965,15 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         target.y - attacker.y,
         target.z - attacker.z,
       );
-      if (hitDist > 105) return;
+      const maxHitDist = hit.kind === 'punch' ? 14 : 74;
+      if (hitDist > maxHitDist) return;
 
       const numericCheck = [hit.damage, hit.hitDirX, hit.hitDirY, hit.hitDirZ];
       for (const val of numericCheck) {
         if (typeof val !== 'number' || !Number.isFinite(val)) return;
       }
 
-      const rawDamage = clampFinite(hit.damage, 0, 110, 0);
+      const rawDamageInput = clampFinite(hit.damage, 0, 110, 0);
       const ragdollSec = clampFinite(hit.ragdollSec, 0, 4.5, 0);
       const knockX = clampFinite(hit.knockX, -28, 28, 0);
       const knockY = clampFinite(hit.knockY, -28, 28, 0);
@@ -2744,7 +2986,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       const isBeam = Boolean(hit.isBeam);
 
       if (
-        rawDamage <= 0 &&
+        rawDamageInput <= 0 &&
         ragdollSec <= 0 &&
         paralyzeSec <= 0 &&
         headacheSec <= 0 &&
@@ -2755,7 +2997,19 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       }
 
       const lastTargetHit = attacker.lastHitByTarget.get(target.playerId) ?? 0;
-      if (rawDamage > 0 && now - lastTargetHit < 20) return;
+      const minTargetGapMs = isBeam ? 20 : 55;
+      if (rawDamageInput > 0 && now - lastTargetHit < minTargetGapMs) return;
+
+      let rawDamage = rawDamageInput;
+      if (rawDamage > 0) {
+        if (now - attacker.damageWindowStartMs >= 1000) {
+          attacker.damageWindowStartMs = now;
+          attacker.damageWindowTotal = 0;
+        }
+        if (attacker.damageWindowTotal >= 260) return;
+        rawDamage = Math.min(rawDamage, 260 - attacker.damageWindowTotal);
+        attacker.damageWindowTotal += rawDamage;
+      }
 
       attacker.lastCombatHitAtMs = now;
       if (rawDamage > 0) {
@@ -2858,34 +3112,55 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       const player = room?.players.get(playerId);
       if (!room || !player || !player.alive || player.inSelector) return;
       const now = Date.now();
+      if (now < player.ccLockedUntilMs) return;
       if (now - player.lastHealAtMs < 250) return;
       if (!rawHeal || typeof rawHeal !== 'object' || Array.isArray(rawHeal)) return;
       const req = rawHeal as Partial<CombatHealRequest>;
-      const target =
-        typeof req.targetPlayerId === 'string' && req.targetPlayerId !== playerId
-          ? room.players.get(req.targetPlayerId)
-          : player;
+      const source = typeof req.source === 'string' ? req.source.trim() : '';
+      if (!VALID_HEAL_SOURCES.has(source)) return;
+
+      const isOtherTarget =
+        typeof req.targetPlayerId === 'string' && req.targetPlayerId !== playerId;
+      if (isOtherTarget && source !== 'forcefield-protection') return;
+
+      const target = isOtherTarget
+        ? room.players.get(req.targetPlayerId!)
+        : player;
       if (!target || !target.alive || target.inSelector || target.mapId !== player.mapId) return;
-      const amount = clampFinite(req.amount, 0, Math.min(120, target.maxHp), 0);
+
+      let maxAllowedHeal = 0;
+      if (source === 'potion') {
+        if (now - player.lastPotionHealAtMs < 2500) return;
+        maxAllowedHeal = 60;
+      } else if (source === 'forcefield-protection') {
+        if (player.characterId !== 'invisible-woman') return;
+        if (
+          isOtherTarget &&
+          Math.hypot(target.x - player.x, target.y - player.y, target.z - player.z) > 32
+        ) {
+          return;
+        }
+        maxAllowedHeal = 25;
+      } else if (source === 'agatha-drain' || source === 'supreme-drain') {
+        maxAllowedHeal = 25;
+      } else {
+        maxAllowedHeal = 35;
+      }
+
+      const amount = clampFinite(req.amount, 0, Math.min(maxAllowedHeal, target.maxHp), 0);
       if (amount <= 0) return;
       player.lastHealAtMs = now;
+      if (source === 'potion') {
+        player.lastPotionHealAtMs = now;
+      }
       target.hp = Math.min(target.maxHp, target.hp + amount);
       target.lastMotion = { ...target.lastMotion, hp: target.hp };
       emitToMap(io, room, target.mapId, 'combat:vitals', buildVitalsEvent(target, now));
     });
 
-    socket.on('combat:npcDamage', (rawDmg: unknown) => {
-      const roomCode = socket.data.roomCode as string | undefined;
-      const playerId = socket.data.playerId as string | undefined;
-      if (!roomCode || !playerId) return;
-      const room = rooms.get(roomCode);
-      const player = room?.players.get(playerId);
-      if (!room || !player || !player.alive) return;
-      if (!rawDmg || typeof rawDmg !== 'object' || Array.isArray(rawDmg)) return;
-      const req = rawDmg as Partial<CombatNpcDamageRequest>;
-      const amount = clampFinite(req.damage, 0, 110, 0);
-      if (amount <= 0) return;
-      applyServerDamage(io, room, player, amount, null, Boolean(req.isBeam), Date.now());
+    socket.on('combat:npcDamage', (_rawDmg: unknown) => {
+      // Authoritative server NPC simulation (serverNpcSim) owns all NPC -> player damage.
+      return;
     });
 
     socket.on('combat:cc', (rawCc: unknown) => {
@@ -2914,9 +3189,12 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         active &&
         (!caster.alive ||
           caster.inSelector ||
+          now < caster.ccLockedUntilMs ||
           !target.alive ||
           target.inSelector ||
           now < target.spawnProtectedUntilMs ||
+          target.invulnerable ||
+          target.shieldKind === 'magneto-shield' ||
           Math.hypot(target.x - caster.x, target.y - caster.y, target.z - caster.z) > 65)
       ) {
         return;
@@ -2927,24 +3205,46 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           ? clampFinite(cc.durationMs, 0, 10_000, 3000)
           : undefined;
 
+      let ccX =
+        typeof cc.x === 'number' && Number.isFinite(cc.x)
+          ? clampFinite(cc.x, -WORLD_POS_BOUND, WORLD_POS_BOUND, target.x)
+          : undefined;
+      let ccY =
+        typeof cc.y === 'number' && Number.isFinite(cc.y)
+          ? clampFinite(cc.y, -20, 180, target.y)
+          : undefined;
+      let ccZ =
+        typeof cc.z === 'number' && Number.isFinite(cc.z)
+          ? clampFinite(cc.z, -WORLD_POS_BOUND, WORLD_POS_BOUND, target.z)
+          : undefined;
+      if (
+        active &&
+        (cc.kind === 'external-control' || cc.kind === 'external-pose') &&
+        ccX !== undefined &&
+        ccY !== undefined &&
+        ccZ !== undefined
+      ) {
+        const dx = ccX - caster.x;
+        const dy = ccY - caster.y;
+        const dz = ccZ - caster.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d > 24 && d > 0) {
+          const scale = 24 / d;
+          ccX = caster.x + dx * scale;
+          ccY = caster.y + dy * scale;
+          ccZ = caster.z + dz * scale;
+        }
+      }
+
       const packet: CombatCrowdControlPacket = {
         attackerPlayerId: caster.playerId,
         targetPlayerId: target.playerId,
         kind: cc.kind as CombatCrowdControlKind,
         active,
         durationMs,
-        x:
-          typeof cc.x === 'number' && Number.isFinite(cc.x)
-            ? clampFinite(cc.x, -WORLD_POS_BOUND, WORLD_POS_BOUND, target.x)
-            : undefined,
-        y:
-          typeof cc.y === 'number' && Number.isFinite(cc.y)
-            ? clampFinite(cc.y, -20, 180, target.y)
-            : undefined,
-        z:
-          typeof cc.z === 'number' && Number.isFinite(cc.z)
-            ? clampFinite(cc.z, -WORLD_POS_BOUND, WORLD_POS_BOUND, target.z)
-            : undefined,
+        x: ccX,
+        y: ccY,
+        z: ccZ,
         yaw:
           typeof cc.yaw === 'number' && Number.isFinite(cc.yaw)
             ? wrapYawRadians(cc.yaw)
@@ -2984,6 +3284,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           caster.activeCcEntries.delete(`${target.playerId}:external-pose`);
         }
       }
+      refreshPlayerCcLock(room, target.playerId, now);
 
       emitToMap(io, room, target.mapId, 'combat:cc', packet);
     });
@@ -3148,15 +3449,33 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       const wasAlive = victim.alive;
       victim.alive = false;
       victim.hp = 0;
+      victim.ccLockedUntilMs = 0;
       victim.invulnerable = false;
       victim.phaseImmuneUntilMs = 0;
       victim.phaseImmuneCooldownUntilMs = 0;
       victim.shieldKind = null;
       victim.shieldRemaining = 0;
+      victim.shieldExpiresAtMs = 0;
       clearPlayerStolenAbilities(victim);
       victim.pendingAbsorbTargetId = null;
+      victim.serverSeq += 1;
       victim.lastMotion = {
         ...victim.lastMotion,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        localForward: 0,
+        localRight: 0,
+        turnVelocity: 0,
+        sprinting: false,
+        flying: false,
+        superSpeed: false,
+        invisible: false,
+        darkholdOpen: false,
+        crownMode: false,
+        wingsVisible: false,
+        swordHeld: false,
+        ritualPhase: 'idle',
         dead: true,
         hp: 0,
         ragdoll: true,
@@ -3165,6 +3484,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         phaseImmune: false,
         stolenAbilityId: null,
         stolenAbilityIds: [],
+        seq: victim.serverSeq,
       };
       clearCasterCrowdControls(io, room, victim);
       clearTargetCrowdControls(io, room, victim.playerId);
@@ -3180,6 +3500,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         if (killer && killer.playerId !== victim.playerId) {
           killer.kills += 1;
           recordMatchElimination(io, room, killer, victim, now);
+          creditSessionCoins(killer.sessionId, 25);
           if (killer.alive && killer.hp < killer.maxHp) {
             killer.hp = Math.min(killer.maxHp, killer.hp + 60);
             killer.lastMotion = { ...killer.lastMotion, hp: killer.hp };
@@ -3196,11 +3517,26 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       }
       victim.lastAttackerId = null;
 
+      emitToMap(
+        io,
+        room,
+        victim.mapId,
+        'player:state',
+        {
+          ...victim.lastMotion,
+          justJumped: false,
+          landImpactSpeed: 0,
+          playerId: victim.playerId,
+          mapId: victim.mapId,
+          serverTimeMs: now,
+        },
+        socket.id,
+      );
       emitToMap(io, room, victim.mapId, 'combat:vitals', buildVitalsEvent(victim, now));
       io.to(room.code).emit('room:update', buildRoomSnapshot(room, now));
     });
 
-    socket.on('combat:respawn', () => {
+    socket.on('combat:respawn', (rawPayload?: unknown) => {
       const roomCode = socket.data.roomCode as string | undefined;
       const playerId = socket.data.playerId as string | undefined;
       if (!roomCode || !playerId) return;
@@ -3210,11 +3546,27 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       if (!player || player.inSelector) return;
 
       const now = Date.now();
-      if (now - player.lastRespawnAtMs < 600) return;
-      // Prevent mid-fight self-revive/full-heal exploits while alive outside test map
-      if (player.alive && player.mapId !== 'test') return;
+      // Never silently drop a genuine dead -> alive respawn; only guard rapid spam or mid-fight heal exploits
+      if (!player.alive && now - player.lastRespawnAtMs < 150) return;
+      if (player.alive && (player.mapId !== 'test' || now - player.lastRespawnAtMs < 600)) return;
+
+      const wantsPhoenix = Boolean(
+        rawPayload &&
+          typeof rawPayload === 'object' &&
+          !Array.isArray(rawPayload) &&
+          (rawPayload as { phoenixRevive?: unknown }).phoenixRevive,
+      );
+      const isPhoenixRevive =
+        wantsPhoenix &&
+        player.characterId === 'phoenix-force' &&
+        player.mapId !== 'pvp' &&
+        now - player.lastPhoenixReviveAtMs >= 58_000;
+      if (isPhoenixRevive) {
+        player.lastPhoenixReviveAtMs = now;
+      }
 
       player.lastRespawnAtMs = now;
+      player.ccLockedUntilMs = 0;
       clearCasterCrowdControls(io, room, player);
       clearTargetCrowdControls(io, room, player.playerId);
       clearVampireAbsorbForPlayer(io, room, player.playerId);
@@ -3223,7 +3575,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       player.alive = true;
       player.hp = player.maxHp;
       player.spawnProtected = true;
-      player.spawnProtectedUntilMs = now + SPAWN_PROTECTION_MS;
+      player.spawnProtectedUntilMs = now + (isPhoenixRevive ? 5200 : SPAWN_PROTECTION_MS);
       player.invulnerable = false;
       player.phaseImmuneUntilMs = 0;
       player.phaseImmuneCooldownUntilMs = 0;
@@ -3266,7 +3618,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         socket.id,
       );
       emitToMap(io, room, player.mapId, 'combat:vitals', buildVitalsEvent(player, now));
-      io.to(room.code).emit('room:update', buildRoomSnapshot(room));
+      io.to(room.code).emit('room:update', buildRoomSnapshot(room, now));
     });
 
     socket.on('npc:hit', (rawHit: unknown) => {
@@ -3276,13 +3628,22 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       const room = rooms.get(roomCode);
       const attacker = room?.players.get(playerId);
       if (!room || !attacker || !attacker.alive || attacker.inSelector || room.npcsRemoved) return;
-      if (!checkSocketActionRate(`npchit:${socket.id}`, 180, 1000)) return;
+      const now = Date.now();
+      if (now < attacker.ccLockedUntilMs) return;
+      if (!checkSocketActionRate(`npchit:${socket.id}`, 120, 1000)) return;
       if (!rawHit || typeof rawHit !== 'object' || Array.isArray(rawHit)) return;
       const hit = rawHit as Partial<NpcHitRequest>;
       if (typeof hit.npcId !== 'string' || hit.npcId.length === 0 || hit.npcId.length > 64) return;
-      const now = Date.now();
       const attackerMapId = attacker.mapId;
       const npcRuntime = getOrCreateNpcRuntime(room, attackerMapId);
+      const targetNpc = npcRuntime.npcs.get(hit.npcId);
+      if (!targetNpc || !targetNpc.alive) return;
+      if (
+        Math.hypot(targetNpc.x - attacker.x, targetNpc.y - attacker.y, targetNpc.z - attacker.z) >
+        78
+      ) {
+        return;
+      }
 
       applyServerNpcHit(
         npcRuntime,
@@ -3306,6 +3667,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
         },
         (elim) => {
           const killer = room.players.get(elim.killerPlayerId);
+          creditSessionCoins(killer?.sessionId, elim.coins);
           if (killer && killer.alive && killer.mapId === attackerMapId && elim.healAmount > 0) {
             killer.hp = Math.min(killer.maxHp, killer.hp + elim.healAmount);
             killer.lastMotion = { ...killer.lastMotion, hp: killer.hp };
@@ -3326,13 +3688,26 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       const room = rooms.get(roomCode);
       const caster = room?.players.get(playerId);
       if (!room || !caster || caster.inSelector || !caster.alive || room.npcsRemoved) return;
-      if (!checkSocketActionRate(`npccc:${socket.id}`, 180, 1000)) return;
+      const now = Date.now();
+      if (!checkSocketActionRate(`npccc:${socket.id}`, 120, 1000)) return;
       if (!rawCc || typeof rawCc !== 'object' || Array.isArray(rawCc)) return;
       const cc = rawCc as Partial<NpcCrowdControlPacket>;
       if (typeof cc.npcId !== 'string' || typeof cc.kind !== 'string') return;
+      const npcId = cc.npcId.slice(0, 64);
       const npcRuntime = getOrCreateNpcRuntime(room, caster.mapId);
+      const targetNpc = npcRuntime.npcs.get(npcId);
+      if (!targetNpc) return;
+      if (Boolean(cc.active)) {
+        if (now < caster.ccLockedUntilMs) return;
+        if (
+          !targetNpc.alive ||
+          Math.hypot(targetNpc.x - caster.x, targetNpc.y - caster.y, targetNpc.z - caster.z) > 78
+        ) {
+          return;
+        }
+      }
       applyServerNpcCc(npcRuntime, {
-        npcId: cc.npcId.slice(0, 64),
+        npcId,
         kind: cc.kind as NpcCrowdControlPacket['kind'],
         active: Boolean(cc.active),
         durationSec: typeof cc.durationSec === 'number' ? clampFinite(cc.durationSec, 0, 12, 4) : undefined,
@@ -3373,14 +3748,28 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
       if (!roomCode || !playerId) return;
       const room = rooms.get(roomCode);
       const caster = room?.players.get(playerId);
-      if (!room || !caster || !caster.alive || room.npcsRemoved) return;
+      if (!room || !caster || !caster.alive || caster.inSelector || room.npcsRemoved) return;
+      const now = Date.now();
+      if (now < caster.ccLockedUntilMs || now - caster.lastHealAtMs < 250) return;
       if (!rawHeal || typeof rawHeal !== 'object' || Array.isArray(rawHeal)) return;
       const heal = rawHeal as Partial<NpcHealRequest>;
       if (typeof heal.npcId !== 'string') return;
+      const npcId = heal.npcId.slice(0, 64);
       const npcRuntime = getOrCreateNpcRuntime(room, caster.mapId);
+      const targetNpc = npcRuntime.npcs.get(npcId);
+      if (
+        !targetNpc ||
+        !targetNpc.alive ||
+        Math.hypot(targetNpc.x - caster.x, targetNpc.y - caster.y, targetNpc.z - caster.z) > 45
+      ) {
+        return;
+      }
+      const amount = clampFinite(heal.amount, 0, 35, 0);
+      if (amount <= 0) return;
+      caster.lastHealAtMs = now;
       applyServerNpcHeal(npcRuntime, {
-        npcId: heal.npcId.slice(0, 64),
-        amount: clampFinite(heal.amount, 0, 100, 0),
+        npcId,
+        amount,
       });
     });
 
@@ -3571,6 +3960,7 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
           },
           (elim) => {
             const killer = room.players.get(elim.killerPlayerId);
+            creditSessionCoins(killer?.sessionId, elim.coins);
             if (killer && killer.alive && killer.mapId === mapId && elim.healAmount > 0) {
               killer.hp = Math.min(killer.maxHp, killer.hp + elim.healAmount);
               killer.lastMotion = { ...killer.lastMotion, hp: killer.hp };
@@ -3708,9 +4098,11 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
     for (const room of rooms.values()) {
       for (const player of room.players.values()) {
         if (player.activeCcEntries.size > 0) {
+          let expiredAny = false;
           for (const [key, entry] of Array.from(player.activeCcEntries.entries())) {
             if (now >= entry.expiresAtMs) {
               player.activeCcEntries.delete(key);
+              expiredAny = true;
               const ccTarget = room.players.get(entry.packet.targetPlayerId);
               emitToMap(io, room, ccTarget?.mapId ?? player.mapId, 'combat:cc', {
                 attackerPlayerId: player.playerId,
@@ -3721,6 +4113,11 @@ function attachMultiplayerSocketServer(httpServer: http.Server): SocketIOServer 
                   entry.packet.kind === 'forcefield' ? 'none' : undefined,
                 serverTimeMs: now,
               } satisfies CombatCrowdControlPacket);
+            }
+          }
+          if (expiredAny) {
+            for (const other of room.players.values()) {
+              refreshPlayerCcLock(room, other.playerId, now);
             }
           }
         }
@@ -3838,13 +4235,14 @@ async function startServer(): Promise<void> {
   app.post('/api/session/validate', (req: Request, res: Response) => {
     const sessionId = resolveSessionId(req);
     const record = getOrCreateSession(sessionId);
-    record.state = validateAndMergeState(record.state, req.body);
-    record.lastTouchedMs = Date.now();
+    const now = Date.now();
+    record.state = validateAndMergeState(record, req.body, now);
+    record.lastTouchedMs = now;
     res.json({
       ok: true,
       sessionId: record.sessionId,
       state: record.state,
-      serverTimeMs: Date.now(),
+      serverTimeMs: now,
     });
   });
 

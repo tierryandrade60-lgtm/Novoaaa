@@ -220,9 +220,9 @@ export class CartoonPostPipeline {
     this.atmosphericPass = new AtmosphericPostPass();
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(safeW, safeH),
-      0.14,
-      0.38,
-      0.95,
+      0.26,
+      0.42,
+      0.78,
     );
     this.smaaPass = new SMAAPass();
     this.outputPass = new OutputPass();
@@ -266,24 +266,24 @@ export class CartoonPostPipeline {
     if (level >= 8) {
       this.atmosphericPass.enabled = true;
       this.atmosphericPass.uniforms.uAoStrength.value = 0.34;
-      this.atmosphericPass.uniforms.uRayStrength.value = 0.13;
+      this.atmosphericPass.uniforms.uRayStrength.value = 0.14;
       this.bloomPass.enabled = true;
-      this.bloomPass.strength = 0.14;
+      this.bloomPass.strength = 0.28;
       this.smaaPass.enabled = true;
     } else if (level === 7) {
       this.atmosphericPass.enabled = true;
       this.atmosphericPass.uniforms.uAoStrength.value = 0.27;
-      this.atmosphericPass.uniforms.uRayStrength.value = 0.1;
+      this.atmosphericPass.uniforms.uRayStrength.value = 0.11;
       this.bloomPass.enabled = true;
-      this.bloomPass.strength = 0.11;
+      this.bloomPass.strength = 0.22;
       this.smaaPass.enabled = true;
     } else {
-      // Level 6 (High): crisp SMAA + subtle bloom & light AO for smooth 60 FPS
+      // Level 6 (High): crisp SMAA + vivid VFX bloom & light AO for smooth 60 FPS
       this.atmosphericPass.enabled = true;
       this.atmosphericPass.uniforms.uAoStrength.value = 0.2;
-      this.atmosphericPass.uniforms.uRayStrength.value = 0.06;
+      this.atmosphericPass.uniforms.uRayStrength.value = 0.07;
       this.bloomPass.enabled = true;
-      this.bloomPass.strength = 0.09;
+      this.bloomPass.strength = 0.18;
       this.smaaPass.enabled = true;
     }
   }

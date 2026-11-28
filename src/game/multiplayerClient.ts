@@ -31,6 +31,7 @@ import {
   type VampireAbsorbRequest,
   type ChatMessageEvent,
 } from './multiplayerTypes';
+import { getSessionId } from './serverSync';
 
 export async function fetchActiveServers(): Promise<ServerSummary[]> {
   const res = await fetch('/api/servers', {
@@ -467,6 +468,7 @@ export class MultiplayerClient {
           playerName: trimmedName,
           maxPlayers,
           isPrivate: Boolean(params.isPrivate),
+          sessionId: getSessionId() ?? undefined,
         },
         (err: Error | null, res?: RoomAckResult) => {
           if (err || !res) {
@@ -520,6 +522,7 @@ export class MultiplayerClient {
           characterId: params.characterId,
           skinId: params.skinId,
           mapId: params.mapId,
+          sessionId: getSessionId() ?? undefined,
         },
         (err: Error | null, res?: RoomAckResult) => {
           if (err || !res) {
@@ -730,9 +733,9 @@ export class MultiplayerClient {
     this.socket.emit('combat:death');
   }
 
-  public notifyRespawn(): void {
+  public notifyRespawn(phoenixRevive = false): void {
     if (!this.socket || !this.socket.connected || !this.room) return;
-    this.socket.emit('combat:respawn');
+    this.socket.emit('combat:respawn', phoenixRevive ? { phoenixRevive: true } : undefined);
   }
 
   public sendNpcHit(hit: NpcHitRequest): void {

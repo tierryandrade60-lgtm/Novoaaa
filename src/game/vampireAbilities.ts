@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import { getGroundSurfaceY, hasLineOfSight } from './physics';
 import type { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 interface EnergyBolt {
   kind: 'energy' | 'bullet';
   mesh: THREE.Group;
+  trail: RobloxTrail;
   coreMat: THREE.MeshBasicMaterial;
   haloMat: THREE.MeshBasicMaterial;
   tailMat: THREE.MeshBasicMaterial;
@@ -15,33 +22,6 @@ interface EnergyBolt {
   maxAge: number;
   dmgBonus: number;
   trailAccum: number;
-}
-
-interface GoldSpark {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  vel: THREE.Vector3;
-  age: number;
-  maxAge: number;
-  startScale: number;
-}
-
-interface ImpactWave {
-  ring: THREE.Mesh;
-  ringMat: THREE.MeshBasicMaterial;
-  flash: THREE.Mesh;
-  flashMat: THREE.MeshBasicMaterial;
-  age: number;
-  maxAge: number;
-  maxRadius: number;
-}
-
-interface SiphonOrb {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  t: number;
-  speed: number;
-  arcOffset: THREE.Vector3;
 }
 
 const MAX_WIND_STREAKS = 26;
@@ -56,24 +36,21 @@ interface WindStreak {
 
 /**
  * Vampire (Rogue) Visual Effects System:
- * 1. White wind-line speed trails during Super Flight & Ground Stomp dive
- * 2. Golden-yellow Energy Projectile + impact burst
- * 3. Ground Stomp golden-white shockwave impact
- * 4. Power Absorption golden siphon beam + flowing orbs & emerald-gold self-heal particles
+ * 1. Crisp speed slipstream lines + velocity-stretched wind motes during Super Flight & Stomp Dive
+ * 2. Golden-yellow Energy Projectile & Bandit Bullet with HDR RobloxTrail & spark bursts
+ * 3. Ground Stomp golden-white shockwave cones + starburst burst
+ * 4. Power Absorption curved RobloxBeam + flowing siphon orbs & emerald-gold self-heal particles
  */
 export class VampireVfxSystem {
   public readonly group = new THREE.Group();
 
+  private readonly particlePool = new RobloxParticlePool(240, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(10, 14);
   private readonly bolts: EnergyBolt[] = [];
-  private readonly sparks: GoldSpark[] = [];
-  private readonly waves: ImpactWave[] = [];
 
-  // Shared lightweight geometries
-  private readonly orbGeo = new THREE.SphereGeometry(0.085, 10, 8);
+  private readonly orbGeo = new THREE.SphereGeometry(0.085, 8, 8);
   private readonly tailGeo = new THREE.ConeGeometry(0.085, 0.56, 8);
-  private readonly sparkGeo = new THREE.OctahedronGeometry(0.085, 0);
-  private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28);
-  private readonly flashGeo = new THREE.SphereGeometry(0.45, 12, 10);
+  private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 24);
 
   // White Wind-Line Speed Trails (Super Flight & Ground Stomp Dive)
   private readonly windStreaks: WindStreak[] = [];
@@ -82,29 +59,34 @@ export class VampireVfxSystem {
   private readonly windMat: THREE.LineBasicMaterial;
   private readonly windLines: THREE.LineSegments;
   private windIntensity = 0;
+  private windMoteAccum = 0;
 
   // Power Absorption Siphon Beam + Flowing Orbs + Heal Ring
   private readonly siphonGroup = new THREE.Group();
-  private readonly siphonCore: THREE.Mesh;
-  private readonly siphonCoreMat: THREE.MeshBasicMaterial;
-  private readonly siphonGlow: THREE.Mesh;
-  private readonly siphonGlowMat: THREE.MeshBasicMaterial;
-  private readonly siphonOrbs: SiphonOrb[] = [];
+  private readonly siphonBeam: RobloxBeam;
+  private readonly siphonArcBeam: RobloxBeam;
   private readonly healRing: THREE.Mesh;
   private readonly healRingMat: THREE.MeshBasicMaterial;
+  private siphonOrbAccum = 0;
   private healSparkAccum = 0;
   private siphonTime = 0;
 
   private readonly _dir = new THREE.Vector3();
   private readonly _mid = new THREE.Vector3();
+  private readonly _ctrl0 = new THREE.Vector3();
+  private readonly _ctrl1 = new THREE.Vector3();
   private readonly _seg = new THREE.Vector3();
   private readonly _perpA = new THREE.Vector3();
   private readonly _perpB = new THREE.Vector3();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
-  private readonly _tmpColor = new THREE.Color();
+  private readonly _tmpPos = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpAccel = new THREE.Vector3();
+  private readonly _tmpEuler = new THREE.Euler();
 
   constructor() {
     this.ringGeo.rotateX(-Math.PI / 2);
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
 
     // 1. White Wind-Line Trails
     this.windPositions = new Float32Array(MAX_WIND_STREAKS * 2 * 3);
@@ -117,6 +99,7 @@ export class VampireVfxSystem {
       transparent: true,
       opacity: 0,
       depthWrite: false,
+      toneMapped: false,
     });
     this.windLines = new THREE.LineSegments(windGeo, this.windMat);
     this.windLines.frustumCulled = false;
@@ -134,58 +117,42 @@ export class VampireVfxSystem {
     }
 
     // 2. Power Absorption Beam & Heal Aura
-    const cylGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 8, 1, true);
-    this.siphonCoreMat = new THREE.MeshBasicMaterial({
-      color: '#FFF6B8',
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    this.siphonBeam = new RobloxBeam({
+      texture: 'chaos',
+      color0: '#FFE866',
+      color1: '#5BFF95',
+      width0: 0.28,
+      width1: 0.22,
+      glow: 2.1,
+      opacity: 0.95,
+      segments: 16,
+      textureSpeed: 6.5,
+      textureRepeat: 2.4,
+      crossed: true,
     });
-    this.siphonCore = new THREE.Mesh(cylGeo, this.siphonCoreMat);
-    this.siphonGroup.add(this.siphonCore);
-
-    const outerCylGeo = new THREE.CylinderGeometry(0.15, 0.15, 1, 8, 1, true);
-    this.siphonGlowMat = new THREE.MeshBasicMaterial({
-      color: '#FFD028',
-      transparent: true,
-      opacity: 0.42,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    this.siphonArcBeam = new RobloxBeam({
+      texture: 'lightning',
+      color0: '#FFF8C4',
+      color1: '#42EB7D',
+      width0: 0.14,
+      width1: 0.14,
+      glow: 1.9,
+      opacity: 0.75,
+      segments: 16,
+      textureSpeed: 8.5,
+      textureRepeat: 2.0,
+      crossed: false,
     });
-    this.siphonGlow = new THREE.Mesh(outerCylGeo, this.siphonGlowMat);
-    this.siphonGroup.add(this.siphonGlow);
-
-    for (let i = 0; i < 8; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#FFE666' : '#64F58D',
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.scale.setScalar(1.25);
-      this.siphonGroup.add(mesh);
-      const angle = (i / 8) * Math.PI * 2;
-      this.siphonOrbs.push({
-        mesh,
-        mat,
-        t: i / 8,
-        speed: 1.35 + (i % 3) * 0.25,
-        arcOffset: new THREE.Vector3(Math.cos(angle) * 0.22, Math.sin(angle) * 0.18, 0),
-      });
-    }
+    this.siphonGroup.add(this.siphonBeam.mesh, this.siphonArcBeam.mesh);
 
     this.healRingMat = new THREE.MeshBasicMaterial({
-      color: '#5BFF95',
+      color: new THREE.Color('#5BFF95').multiplyScalar(1.45),
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      toneMapped: false,
     });
     this.healRing = new THREE.Mesh(this.ringGeo, this.healRingMat);
     this.siphonGroup.add(this.healRing);
@@ -207,30 +174,33 @@ export class VampireVfxSystem {
     mesh.position.copy(origin);
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: '#FFFDE0',
+      color: new THREE.Color('#FFFDE0').multiplyScalar(1.7),
       transparent: true,
       opacity: 0.98,
+      toneMapped: false,
     });
     const core = new THREE.Mesh(this.orbGeo, coreMat);
     mesh.add(core);
 
     const haloMat = new THREE.MeshBasicMaterial({
-      color: '#FFD419',
+      color: new THREE.Color('#FFD419').multiplyScalar(1.5),
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const halo = new THREE.Mesh(this.orbGeo, haloMat);
     halo.scale.setScalar(1.6);
     mesh.add(halo);
 
     const tailMat = new THREE.MeshBasicMaterial({
-      color: '#FFE033',
+      color: new THREE.Color('#FFE033').multiplyScalar(1.4),
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.6,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const tail = new THREE.Mesh(this.tailGeo, tailMat);
     this._mid.copy(dir).negate();
@@ -238,11 +208,23 @@ export class VampireVfxSystem {
     tail.position.copy(dir).multiplyScalar(-0.26);
     mesh.add(tail);
 
-    this.group.add(mesh);
+    const trail = new RobloxTrail({
+      maxPoints: 14,
+      width: 0.34,
+      colorStart: '#FFF9C8',
+      colorEnd: '#FFAE19',
+      glow: 2.05,
+      opacity: 0.9,
+      lifetime: 0.22,
+      texture: 'energy',
+    });
+    trail.reset(origin);
+    this.group.add(mesh, trail.mesh);
 
     this.bolts.push({
       kind: 'energy',
       mesh,
+      trail,
       coreMat,
       haloMat,
       tailMat,
@@ -272,42 +254,57 @@ export class VampireVfxSystem {
     mesh.lookAt(origin.x + dir.x, origin.y + dir.y, origin.z + dir.z);
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: '#FFF4B8',
+      color: new THREE.Color('#FFF4B8').multiplyScalar(1.7),
       transparent: true,
       opacity: 0.98,
+      toneMapped: false,
     });
     const core = new THREE.Mesh(this.orbGeo, coreMat);
     core.scale.set(0.55, 0.55, 2.2);
     mesh.add(core);
 
     const haloMat = new THREE.MeshBasicMaterial({
-      color: '#FFA826',
+      color: new THREE.Color('#FFA826').multiplyScalar(1.5),
       transparent: true,
       opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const halo = new THREE.Mesh(this.orbGeo, haloMat);
     halo.scale.set(0.95, 0.95, 2.8);
     mesh.add(halo);
 
     const tailMat = new THREE.MeshBasicMaterial({
-      color: '#FFCC33',
+      color: new THREE.Color('#FFCC33').multiplyScalar(1.4),
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.56,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const tail = new THREE.Mesh(this.tailGeo, tailMat);
     tail.rotation.x = Math.PI * 0.5;
     tail.position.z = -0.32;
     mesh.add(tail);
 
-    this.group.add(mesh);
+    const trail = new RobloxTrail({
+      maxPoints: 12,
+      width: 0.24,
+      colorStart: '#FFF4B8',
+      colorEnd: '#FF7B00',
+      glow: 1.95,
+      opacity: 0.88,
+      lifetime: 0.18,
+      texture: 'lightning',
+    });
+    trail.reset(origin);
+    this.group.add(mesh, trail.mesh);
 
     this.bolts.push({
       kind: 'bullet',
       mesh,
+      trail,
       coreMat,
       haloMat,
       tailMat,
@@ -324,48 +321,39 @@ export class VampireVfxSystem {
   }
 
   public spawnGroundStompImpact(center: THREE.Vector3): void {
-    this.spawnWave(center, '#FFE26A', 4.8, 0.42);
+    this._tmpPos.set(center.x, center.y + 0.1, center.z);
+    this.impactPool.spawnShockRing(this._tmpPos, '#FFE26A', 0.55, 5.2, 1.45, 0.4, 2.2);
+    this.impactPool.spawnShockRing(this._tmpPos, '#FFFFFF', 0.35, 3.1, 2.1, 0.26, 2.3);
+    this._tmpEuler.set(0, Math.random() * Math.PI * 2, 0.12);
+    this.impactPool.spawnSlash(this._tmpPos, this._tmpEuler, '#FFD426', 1.2, 4.8, 0.32, 9, 2.0);
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos: this._tmpPos,
+      colorStart: '#FFFFFF',
+      colorEnd: '#FFE26A',
+      glow: 2.4,
+      sizeStart: 2.5,
+      sizeEnd: 0.2,
+      life: 0.26,
+    });
     this.spawnBurstSparks(center, '#FFF5B8', 16, 7.2, 0.44, true);
     this.spawnBurstSparks(center, '#FFBF1A', 12, 5.4, 0.48, true);
   }
 
   public spawnProjectileImpact(center: THREE.Vector3): void {
-    this.spawnWave(center, '#FFD638', 1.85, 0.28);
+    this._tmpPos.set(center.x, center.y + 0.08, center.z);
+    this.impactPool.spawnShockRing(this._tmpPos, '#FFD638', 0.28, 2.1, 1.0, 0.26, 2.1);
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos: center,
+      colorStart: '#FFF9D6',
+      colorEnd: '#FFD638',
+      glow: 2.2,
+      sizeStart: 1.15,
+      sizeEnd: 0.12,
+      life: 0.18,
+    });
     this.spawnBurstSparks(center, '#FFE97A', 12, 5.0, 0.36);
-  }
-
-  private spawnWave(
-    center: THREE.Vector3,
-    color: string,
-    maxRadius: number,
-    maxAge: number,
-  ): void {
-    const ringMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
-    ring.position.set(center.x, center.y + 0.08, center.z);
-    ring.scale.setScalar(0.3);
-    this.group.add(ring);
-
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: '#FFF9D6',
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const flash = new THREE.Mesh(this.flashGeo, flashMat);
-    flash.position.set(center.x, center.y + 0.25, center.z);
-    flash.scale.setScalar(0.5);
-    this.group.add(flash);
-
-    this.waves.push({ ring, ringMat, flash, flashMat, age: 0, maxAge, maxRadius });
   }
 
   private spawnBurstSparks(
@@ -377,30 +365,30 @@ export class VampireVfxSystem {
     upwardBias = false,
   ): void {
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.94,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.copy(origin);
-      const startScale = 0.75 + Math.random() * 0.75;
-      mesh.scale.setScalar(startScale);
-      this.group.add(mesh);
-
       const theta = Math.random() * Math.PI * 2;
       const elev = upwardBias
         ? 0.28 + Math.random() * 0.75
         : (Math.random() - 0.35) * 0.9;
       const spd = speed * (0.45 + Math.random() * 0.65);
-      const vel = new THREE.Vector3(
+      this._tmpVel.set(
         Math.cos(theta) * spd * Math.cos(elev * 0.8),
         Math.sin(elev) * spd + (upwardBias ? 1.8 : 0.4),
         Math.sin(theta) * spd * Math.cos(elev * 0.8),
       );
-      this.sparks.push({ mesh, mat, vel, age: 0, maxAge, startScale });
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'spark' : 'diamond',
+        pos: origin,
+        vel: this._tmpVel,
+        accel: this._tmpAccel.set(0, upwardBias ? -6 : -3, 0),
+        colorStart: '#FFFFFF',
+        colorEnd: color,
+        glow: 2.0,
+        sizeStart: 0.26 + Math.random() * 0.14,
+        sizeEnd: 0.04,
+        life: maxAge,
+        drag: 2.8,
+        velocityStretch: 0.08,
+      });
     }
   }
 
@@ -425,15 +413,16 @@ export class VampireVfxSystem {
       kind: 'energy' | 'bullet',
     ) => void,
   ): void {
+    const safeDt = Math.min(dt, 0.05);
+
     // 1. White Wind-Line Trails during Super Flight or Ground Stomp Dive
     const targetWind = windActive ? (windDiving ? 1.0 : 0.78) : 0;
-    this.windIntensity = THREE.MathUtils.damp(this.windIntensity, targetWind, 10, dt);
+    this.windIntensity = THREE.MathUtils.damp(this.windIntensity, targetWind, 10, safeDt);
 
     if (this.windIntensity > 0.03) {
       this.windLines.visible = true;
-      this.windMat.opacity = Math.min(0.86, this.windIntensity * 0.82);
+      this.windMat.opacity = Math.min(0.88, this.windIntensity * 0.85);
 
-      // Travel opposite to player velocity (or trailing behind rig if nearly hovering)
       this._dir.copy(playerVel);
       const spd = this._dir.length();
       if (spd > 0.4) {
@@ -442,7 +431,6 @@ export class VampireVfxSystem {
         this._dir.set(0, 0, -1);
       }
 
-      // Basis vectors perpendicular to velocity
       if (Math.abs(this._dir.y) < 0.92) {
         this._perpA.crossVectors(this._dir, this._upAxis).normalize();
       } else {
@@ -450,7 +438,7 @@ export class VampireVfxSystem {
       }
       this._perpB.crossVectors(this._perpA, this._dir).normalize();
 
-      const streamRate = (windDiving ? 28 : 16 + spd * 0.85) * dt;
+      const streamRate = (windDiving ? 28 : 16 + spd * 0.85) * safeDt;
       const lenScale = windDiving ? 1.45 : Math.max(0.6, Math.min(1.45, spd / 11.5));
 
       for (let i = 0; i < MAX_WIND_STREAKS; i++) {
@@ -492,30 +480,70 @@ export class VampireVfxSystem {
         this.windPositions[idx + 5] = baseZ - this._dir.z * segLen;
       }
       this.windPosAttr.needsUpdate = true;
+
+      this.windMoteAccum += safeDt * (windDiving ? 32 : 16);
+      while (this.windMoteAccum >= 1) {
+        this.windMoteAccum -= 1;
+        this._tmpPos.set(
+          playerPos.x + (Math.random() - 0.5) * 1.4,
+          playerPos.y + 0.4 + Math.random() * 1.4,
+          playerPos.z + (Math.random() - 0.5) * 1.4,
+        );
+        this._tmpVel.copy(this._dir).multiplyScalar(-8);
+        this.particlePool.emit({
+          sprite: 'leaf',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          colorStart: '#FFFFFF',
+          colorEnd: windDiving ? '#FFE87A' : '#D8F2FF',
+          glow: 1.5,
+          sizeStart: 0.28,
+          sizeEnd: 0.04,
+          life: 0.24,
+          drag: 2.0,
+          velocityStretch: 0.16,
+        });
+      }
     } else {
       this.windLines.visible = false;
+      this.windMoteAccum = 0;
     }
 
-    // 2. Energy Projectiles (swept collision against probes, world geometry & ground)
+    // 2. Energy Projectiles
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
-      b.age += dt;
+      b.age += safeDt;
       b.prevPos.copy(b.pos);
-      b.pos.addScaledVector(b.vel, dt);
+      b.pos.addScaledVector(b.vel, safeDt);
       b.mesh.position.copy(b.pos);
+      b.trail.update(safeDt, true, b.pos);
       const pulse = 1 + Math.sin(b.age * 34) * 0.14;
       b.mesh.scale.setScalar(pulse);
 
-      b.trailAccum += dt;
-      if (b.trailAccum >= 0.009) {
+      b.trailAccum += safeDt;
+      if (b.trailAccum >= 0.018) {
         b.trailAccum = 0;
-        this.spawnBurstSparks(b.pos, '#FFE94A', 2, 1.3, 0.16);
+        this.particlePool.emit({
+          sprite: 'spark',
+          pos: b.pos,
+          vel: this._tmpVel.set(
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+          ),
+          colorStart: '#FFFBE0',
+          colorEnd: b.kind === 'bullet' ? '#FF981A' : '#FFE033',
+          glow: 1.95,
+          sizeStart: 0.24,
+          sizeEnd: 0.04,
+          life: 0.16,
+          drag: 3.0,
+        });
       }
 
       let hitTargetId: string | null = null;
       let hitPos: THREE.Vector3 | null = null;
 
-      // Swept segment vs probe spheres
       this._seg.subVectors(b.pos, b.prevPos);
       const segLenSq = Math.max(1e-6, this._seg.lengthSq());
       let bestDistSq = Infinity;
@@ -568,10 +596,11 @@ export class VampireVfxSystem {
           onBoltHit(hitTargetId, hitDir.clone(), impactPos, b.dmgBonus, b.kind);
         }
 
-        this.group.remove(b.mesh);
+        this.group.remove(b.mesh, b.trail.mesh);
         b.coreMat.dispose();
         b.haloMat.dispose();
         b.tailMat.dispose();
+        b.trail.dispose();
         this.bolts.splice(i, 1);
       }
     }
@@ -579,152 +608,106 @@ export class VampireVfxSystem {
     // 3. Power Absorption Beam & Healing Aura
     if (absorbState.active) {
       this.siphonGroup.visible = true;
-      this.siphonTime += dt;
+      this.siphonTime += safeDt;
 
       const start = absorbState.targetWorld;
       const end = absorbState.handWorld;
-      const delta = this._seg.subVectors(end, start);
-      const dist = Math.max(0.05, delta.length());
-      this._mid.addVectors(start, end).multiplyScalar(0.5);
+      const sway = Math.sin(this.siphonTime * 7.5) * 0.45;
+      const lift = Math.cos(this.siphonTime * 6.0) * 0.35 + 0.35;
+      this._ctrl0.lerpVectors(start, end, 0.33);
+      this._ctrl0.x += sway;
+      this._ctrl0.y += lift;
+      this._ctrl1.lerpVectors(start, end, 0.67);
+      this._ctrl1.x -= sway;
+      this._ctrl1.y += lift * 0.7;
 
-      const dirNorm = this._dir.copy(delta).divideScalar(dist);
-      this.siphonCore.position.copy(this._mid);
-      this.siphonCore.quaternion.setFromUnitVectors(this._upAxis, dirNorm);
-      const pulse = 0.85 + Math.sin(this.siphonTime * 22) * 0.25;
-      this.siphonCore.scale.set(pulse, dist, pulse);
+      this.siphonBeam.updatePoints(start, end, safeDt, this._ctrl0, this._ctrl1, 0.04);
+      this.siphonArcBeam.updatePoints(start, end, safeDt, this._ctrl1, this._ctrl0, 0.11);
 
-      this.siphonGlow.position.copy(this._mid);
-      this.siphonGlow.quaternion.copy(this.siphonCore.quaternion);
-      this.siphonGlow.scale.set(pulse * 1.25, dist, pulse * 1.25);
-
-      for (let i = 0; i < this.siphonOrbs.length; i++) {
-        const o = this.siphonOrbs[i];
-        o.t = (o.t + dt * o.speed) % 1;
-        const arc = Math.sin(o.t * Math.PI);
-        o.mesh.position.lerpVectors(start, end, o.t);
-        o.mesh.position.y += arc * 0.22;
-        o.mesh.position.x += Math.cos(o.t * 8 + this.siphonTime * 9 + i) * 0.14 * arc;
-        o.mesh.position.z += Math.sin(o.t * 8 + this.siphonTime * 9 + i) * 0.14 * arc;
-        o.mat.opacity = 0.35 + arc * 0.65;
+      this.siphonOrbAccum += safeDt;
+      if (this.siphonOrbAccum >= 0.045) {
+        this.siphonOrbAccum = 0;
+        this._tmpVel.subVectors(end, start).multiplyScalar(2.6);
+        this.particlePool.emit({
+          sprite: Math.random() > 0.45 ? 'orb' : 'chaos',
+          pos: start,
+          vel: this._tmpVel,
+          colorStart: '#FFE666',
+          colorEnd: '#5BFF95',
+          glow: 2.1,
+          sizeStart: 0.34,
+          sizeEnd: 0.14,
+          life: 0.38,
+          drag: 0.4,
+        });
       }
 
-      // Soft pulsing emerald-gold heal ring under Vampire
       const healPos = absorbState.healerPos;
       this.healRing.position.set(healPos.x, healPos.y + 0.08, healPos.z);
       const ringScale = 0.95 + Math.sin(this.siphonTime * 6.5) * 0.15;
       this.healRing.scale.setScalar(ringScale);
-      this.healRingMat.opacity = 0.48 + Math.sin(this.siphonTime * 8) * 0.18;
+      this.healRingMat.opacity = 0.54 + Math.sin(this.siphonTime * 8) * 0.18;
 
-      this.healSparkAccum += dt;
-      if (this.healSparkAccum >= 0.085) {
+      this.healSparkAccum += safeDt;
+      if (this.healSparkAccum >= 0.065) {
         this.healSparkAccum = 0;
         const angle = Math.random() * Math.PI * 2;
-        const rad = 0.28 + Math.random() * 0.36;
-        const spPos = new THREE.Vector3(
+        const rad = 0.28 + Math.random() * 0.38;
+        this._tmpPos.set(
           healPos.x + Math.cos(angle) * rad,
-          healPos.y + 0.18 + Math.random() * 0.9,
+          healPos.y + 0.18 + Math.random() * 0.8,
           healPos.z + Math.sin(angle) * rad,
         );
-        this.spawnBurstSparks(
-          spPos,
-          Math.random() > 0.38 ? '#5BFF95' : '#FFE466',
-          1,
-          1.35,
-          0.55,
-          true,
-        );
+        this.particlePool.emit({
+          sprite: Math.random() > 0.4 ? 'spark' : 'diamond',
+          pos: this._tmpPos,
+          vel: this._tmpVel.set(0, 1.8 + Math.random() * 1.4, 0),
+          colorStart: Math.random() > 0.38 ? '#5BFF95' : '#FFE466',
+          colorEnd: '#FFFFFF',
+          glow: 2.0,
+          sizeStart: 0.26,
+          sizeEnd: 0.04,
+          life: 0.52,
+          drag: 1.4,
+        });
       }
     } else {
       this.siphonGroup.visible = false;
       this.siphonTime = 0;
     }
 
-    // 4. Sparks
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      s.age += dt;
-      const p = s.age / s.maxAge;
-      if (p >= 1) {
-        this.group.remove(s.mesh);
-        s.mat.dispose();
-        this.sparks.splice(i, 1);
-        continue;
-      }
-      s.mesh.position.addScaledVector(s.vel, dt);
-      s.vel.multiplyScalar(1 - Math.min(0.6, dt * 3.0));
-      s.mesh.rotation.y += dt * 7;
-      s.mesh.rotation.x += dt * 5;
-      s.mesh.scale.setScalar(s.startScale * (1 - p * 0.72));
-      s.mat.opacity = 0.92 * (1 - p);
-    }
-
-    // 5. Impact Shockwaves
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      const w = this.waves[i];
-      w.age += dt;
-      const p = w.age / w.maxAge;
-      if (p >= 1) {
-        this.group.remove(w.ring);
-        this.group.remove(w.flash);
-        w.ringMat.dispose();
-        w.flashMat.dispose();
-        this.waves.splice(i, 1);
-        continue;
-      }
-      const ease = 1 - Math.pow(1 - p, 2);
-      w.ring.scale.setScalar(0.35 + ease * w.maxRadius);
-      w.ringMat.opacity = 0.9 * (1 - p);
-      w.flash.scale.setScalar(0.55 + ease * (w.maxRadius * 0.42));
-      w.flashMat.opacity = 0.72 * Math.pow(1 - p, 1.8);
-    }
-
-    void this._tmpColor;
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
   }
 
   public clearAll(): void {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
-      this.group.remove(b.mesh);
+      this.group.remove(b.mesh, b.trail.mesh);
       b.coreMat.dispose();
       b.haloMat.dispose();
       b.tailMat.dispose();
+      b.trail.dispose();
     }
     this.bolts.length = 0;
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      this.group.remove(s.mesh);
-      s.mat.dispose();
-    }
-    this.sparks.length = 0;
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      const w = this.waves[i];
-      this.group.remove(w.ring);
-      this.group.remove(w.flash);
-      w.ringMat.dispose();
-      w.flashMat.dispose();
-    }
-    this.waves.length = 0;
     this.siphonGroup.visible = false;
     this.windLines.visible = false;
     this.windIntensity = 0;
+    this.particlePool.clear();
+    this.impactPool.clear();
   }
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.orbGeo.dispose();
     this.tailGeo.dispose();
-    this.sparkGeo.dispose();
     this.ringGeo.dispose();
-    this.flashGeo.dispose();
     this.windLines.geometry.dispose();
     this.windMat.dispose();
-    this.siphonCore.geometry.dispose();
-    this.siphonCoreMat.dispose();
-    this.siphonGlow.geometry.dispose();
-    this.siphonGlowMat.dispose();
+    this.siphonBeam.dispose();
+    this.siphonArcBeam.dispose();
     this.healRingMat.dispose();
-    for (const o of this.siphonOrbs) {
-      o.mat.dispose();
-    }
   }
 }

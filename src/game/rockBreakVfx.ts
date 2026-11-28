@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getGroundSurfaceY } from './physics';
+import { RobloxImpactMeshPool, RobloxParticlePool } from './robloxVfxCore';
 
 const MAX_BURSTS = 6;
 const MAX_CRACKS = 8;
@@ -70,6 +71,10 @@ export class RockBreakVfxSystem {
   public readonly group = new THREE.Group();
 
   private readonly burstPool: RockBreakBurst[] = [];
+  private readonly dustPool = new RobloxParticlePool(120, THREE.NormalBlending, 4);
+  private readonly sparkPool = new RobloxParticlePool(96, THREE.AdditiveBlending, 5);
+  private readonly impactMeshes = new RobloxImpactMeshPool(0, 8);
+
   private readonly shardGeoA = new THREE.DodecahedronGeometry(0.18, 0);
   private readonly shardGeoB = new THREE.BoxGeometry(0.24, 0.16, 0.22);
   private readonly plateGeo = new THREE.BoxGeometry(0.55, 0.08, 0.42);
@@ -82,9 +87,13 @@ export class RockBreakVfxSystem {
   private readonly _branchX = new Float32Array(BRANCH1_POINTS);
   private readonly _branchZ = new Float32Array(BRANCH1_POINTS);
   private readonly _branchHw = new Float32Array(BRANCH1_POINTS);
+  private readonly _vPos = new THREE.Vector3();
+  private readonly _vVel = new THREE.Vector3();
+  private readonly _vAcc = new THREE.Vector3();
 
   constructor() {
     this.ringGeo.rotateX(-Math.PI / 2);
+    this.group.add(this.dustPool.mesh, this.sparkPool.mesh, this.impactMeshes.group);
 
     for (let b = 0; b < MAX_BURSTS; b++) {
       const burst = this.createBurstSlot();
@@ -535,12 +544,88 @@ export class RockBreakVfxSystem {
       sh.baseScale = baseScale;
       sh.bounced = false;
     }
+
+    // 5. Pro Roblox dust cloud ring + flared energy shockwave skirt + accent sparks
+    const hasAccent = accentHex.toLowerCase() !== '#0d1322';
+    const dustCount = Math.round(10 + clampedForce * 5);
+    for (let i = 0; i < dustCount; i++) {
+      const ang = (i / dustCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const spd = (2.4 + Math.random() * 2.2) * clampedForce;
+      this._vPos.set(
+        pos.x + Math.cos(ang) * 0.35 * clampedForce,
+        surfaceY + 0.14,
+        pos.z + Math.sin(ang) * 0.35 * clampedForce,
+      );
+      this._vVel.set(Math.cos(ang) * spd, 0.55 + Math.random() * 0.75, Math.sin(ang) * spd);
+      this._vAcc.set(0, -0.6, 0);
+      this.dustPool.emit({
+        sprite: 'smoke',
+        pos: this._vPos,
+        vel: this._vVel,
+        accel: this._vAcc,
+        colorStart: '#D8E3F2',
+        colorEnd: '#7E90AE',
+        glow: 1.0,
+        sizeStart: 0.32 * clampedForce,
+        sizeEnd: (0.95 + Math.random() * 0.35) * clampedForce,
+        opacityStart: 0.62,
+        opacityEnd: 0,
+        life: 0.46 + Math.random() * 0.22,
+        drag: 4.1,
+        rotSpeed: (Math.random() - 0.5) * 2.5,
+      });
+    }
+
+    const sparkColor = hasAccent ? accentHex : '#D8EAFF';
+    const sparkCount = Math.round(8 + clampedForce * 4);
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (3.2 + Math.random() * 3.8) * Math.sqrt(clampedForce);
+      this._vPos.set(pos.x, surfaceY + 0.18, pos.z);
+      this._vVel.set(
+        Math.cos(ang) * spd,
+        2.6 + Math.random() * 3.4,
+        Math.sin(ang) * spd,
+      );
+      this._vAcc.set(0, -11.5, 0);
+      this.sparkPool.emit({
+        sprite: i % 3 === 0 ? 'starburst' : 'spark',
+        pos: this._vPos,
+        vel: this._vVel,
+        accel: this._vAcc,
+        colorStart: '#FFFFFF',
+        colorEnd: sparkColor,
+        glow: hasAccent ? 2.15 : 1.45,
+        sizeStart: 0.24 * Math.sqrt(clampedForce),
+        sizeEnd: 0.04,
+        opacityStart: 0.95,
+        opacityEnd: 0,
+        life: 0.28 + Math.random() * 0.16,
+        drag: 1.6,
+        velocityStretch: 0.16,
+      });
+    }
+
+    this._vPos.set(pos.x, surfaceY + 0.03, pos.z);
+    this.impactMeshes.spawnShockRing(
+      this._vPos,
+      sparkColor,
+      0.38 * clampedForce,
+      2.35 * clampedForce,
+      0.85 * clampedForce,
+      0.32,
+      hasAccent ? 1.95 : 1.35,
+    );
+
     return true;
   }
 
   public update(dt: number): void {
     const safeDt = Math.min(dt, 0.05);
     const gravity = -24.0;
+    this.dustPool.update(safeDt);
+    this.sparkPool.update(safeDt);
+    this.impactMeshes.update(safeDt);
 
     for (let i = 0; i < this.burstPool.length; i++) {
       const b = this.burstPool[i];
@@ -636,6 +721,9 @@ export class RockBreakVfxSystem {
   }
 
   public dispose(): void {
+    this.dustPool.dispose();
+    this.sparkPool.dispose();
+    this.impactMeshes.dispose();
     for (const b of this.burstPool) {
       b.active = false;
       b.group.visible = false;

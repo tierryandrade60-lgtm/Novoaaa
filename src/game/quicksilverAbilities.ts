@@ -1,47 +1,34 @@
 import * as THREE from 'three';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
-let cachedGreenSparkTex: THREE.CanvasTexture | null = null;
 let cachedWhiteWindTex: THREE.CanvasTexture | null = null;
-
-function createGreenSparkTexture(): THREE.CanvasTexture {
-  if (cachedGreenSparkTex) return cachedGreenSparkTex;
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-  grad.addColorStop(0.0, 'rgba(236, 255, 244, 1)');
-  grad.addColorStop(0.32, 'rgba(92, 255, 168, 0.88)');
-  grad.addColorStop(0.68, 'rgba(24, 212, 112, 0.34)');
-  grad.addColorStop(1.0, 'rgba(8, 120, 56, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  cachedGreenSparkTex = tex;
-  return tex;
-}
 
 function createWhiteWindTexture(): THREE.CanvasTexture {
   if (cachedWhiteWindTex) return cachedWhiteWindTex;
-  const size = 128;
+  const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
   const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.78)');
-  grad.addColorStop(0.45, 'rgba(235, 250, 245, 0.45)');
+  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.85)');
+  grad.addColorStop(0.45, 'rgba(235, 250, 245, 0.48)');
   grad.addColorStop(1.0, 'rgba(220, 255, 240, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   cachedWhiteWindTex = tex;
   return tex;
@@ -52,15 +39,6 @@ interface AfterimageGhost {
   mat: THREE.MeshBasicMaterial;
   age: number;
   maxAge: number;
-}
-
-interface PunchFxBurst {
-  group: THREE.Group;
-  ring: THREE.Mesh;
-  streak: THREE.Mesh;
-  age: number;
-  duration: number;
-  isFinisher: boolean;
 }
 
 interface WindTornadoOrbit {
@@ -125,11 +103,17 @@ export class QuicksilverVfxSystem {
   private readonly windTex: THREE.CanvasTexture;
   private readonly lightningMat: THREE.LineBasicMaterial;
 
-  // Super speed lightning arcs & afterimage ghosts
+  private readonly particlePool = new RobloxParticlePool(240, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(14, 14);
+
+  // Super speed lightning arcs, dual speedster RobloxTrails & afterimage ghosts
+  private readonly speedTrailLeft: RobloxTrail;
+  private readonly speedTrailRight: RobloxTrail;
   private readonly speedBolts: THREE.Line[] = [];
-  private readonly dashBolts: Array<{
-    line: THREE.Line;
-    mat: THREE.LineBasicMaterial;
+  private readonly dashBeams: Array<{
+    beam: RobloxBeam;
+    start: THREE.Vector3;
+    end: THREE.Vector3;
     age: number;
     duration: number;
   }> = [];
@@ -138,13 +122,7 @@ export class QuicksilverVfxSystem {
   private readonly ghostHeadGeo = new THREE.BoxGeometry(0.38, 0.38, 0.38);
   private readonly ghostLegsGeo = new THREE.BoxGeometry(0.48, 0.7, 0.3);
   private ghostSpawnAccum = 0;
-
-  // Punch hit VFX bursts
-  private readonly punchBursts: PunchFxBurst[] = [];
-  private readonly punchRingGeo = new THREE.RingGeometry(0.18, 0.34, 24);
-  private readonly finisherRingGeo = new THREE.RingGeometry(0.18, 0.52, 24);
-  private readonly punchStreakGeo = new THREE.BoxGeometry(0.06, 0.06, 1.1);
-  private readonly finisherStreakGeo = new THREE.BoxGeometry(0.06, 0.06, 2.2);
+  private speedSparkAccum = 0;
 
   // Wind tornado (toggleable)
   private tornadoActive = false;
@@ -160,14 +138,17 @@ export class QuicksilverVfxSystem {
   }> = [];
   private readonly tornadoBolts: THREE.Line[] = [];
   private tornadoDmgTimer = 0;
+  private tornadoParticleAccum = 0;
   private readonly tornadoOrbits = new Map<string, WindTornadoOrbit>();
 
-  // Time Stop simple translucent sphere
+  // Time Stop translucent sphere
   private timeStopState: TimeStopSphereState | null = null;
   private readonly timeStopSphereGeo = new THREE.SphereGeometry(1, 36, 24);
   private readonly _tmpA = new THREE.Vector3();
   private readonly _tmpB = new THREE.Vector3();
   private readonly _tmpPos = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpRot = new THREE.Euler();
   private readonly _activeIds = new Set<string>();
   private readonly _aliveIds = new Set<string>();
   private animTime = 0;
@@ -177,11 +158,36 @@ export class QuicksilverVfxSystem {
     this.palColors = QS_PALETTES[palette];
     this.windTex = createWhiteWindTexture();
     this.lightningMat = new THREE.LineBasicMaterial({
-      color: this.palColors.lightningHex,
+      color: new THREE.Color(this.palColors.lightningHex).multiplyScalar(1.95),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
+
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
+
+    this.speedTrailLeft = new RobloxTrail({
+      maxPoints: 20,
+      width: 0.28,
+      colorStart: '#FFFFFF',
+      colorEnd: this.palColors.lightningHex,
+      glow: 2.15,
+      opacity: 0.9,
+      lifetime: 0.26,
+      texture: 'lightning',
+    });
+    this.speedTrailRight = new RobloxTrail({
+      maxPoints: 20,
+      width: 0.28,
+      colorStart: '#FFFFFF',
+      colorEnd: this.palColors.lightningHex,
+      glow: 2.15,
+      opacity: 0.9,
+      lifetime: 0.26,
+      texture: 'lightning',
+    });
+    this.group.add(this.speedTrailLeft.mesh, this.speedTrailRight.mesh);
 
     // 4 speed lightning bolts around Quicksilver
     for (let i = 0; i < 4; i++) {
@@ -202,11 +208,13 @@ export class QuicksilverVfxSystem {
     if (this.palette === palette) return;
     this.palette = palette;
     this.palColors = QS_PALETTES[palette];
-    this.lightningMat.color.setHex(this.palColors.lightningHex);
+    this.lightningMat.color.setHex(this.palColors.lightningHex).multiplyScalar(1.95);
+    this.speedTrailLeft.setColors('#FFFFFF', this.palColors.lightningHex, 2.15);
+    this.speedTrailRight.setColors('#FFFFFF', this.palColors.lightningHex, 2.15);
     for (let i = 0; i < this.tornadoRings.length; i++) {
-      (this.tornadoRings[i].material as THREE.MeshBasicMaterial).color.setHex(
-        this.palColors.windRingHex,
-      );
+      (this.tornadoRings[i].material as THREE.MeshBasicMaterial).color
+        .setHex(this.palColors.windRingHex)
+        .multiplyScalar(1.35);
     }
     if (this.timeStopState) {
       this.timeStopState.mat.color.setHex(this.palColors.timeStopHex);
@@ -216,7 +224,6 @@ export class QuicksilverVfxSystem {
   private initWindTornadoVisual(): void {
     this.tornadoGroup.visible = false;
 
-    // Stacked translucent white wind ribbons forming wide funnel
     const tiers = 10;
     for (let i = 0; i < tiers; i++) {
       const t = i / (tiers - 1);
@@ -224,11 +231,12 @@ export class QuicksilverVfxSystem {
       const geo = new THREE.TorusGeometry(radius, 0.16 + t * 0.12, 8, 36);
       geo.rotateX(Math.PI * 0.5);
       const mat = new THREE.MeshBasicMaterial({
-        color: this.palColors.windRingHex,
+        color: new THREE.Color(this.palColors.windRingHex).multiplyScalar(1.35),
         transparent: true,
-        opacity: 0.34 - t * 0.12,
+        opacity: 0.38 - t * 0.12,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
       });
       const ring = new THREE.Mesh(geo, mat);
       ring.position.y = 0.28 + t * 4.4;
@@ -236,7 +244,6 @@ export class QuicksilverVfxSystem {
       this.tornadoGroup.add(ring);
     }
 
-    // Soft white cloud funnel sprites
     for (let i = 0; i < 24; i++) {
       const t = i / 24;
       const mat = new THREE.SpriteMaterial({
@@ -258,7 +265,6 @@ export class QuicksilverVfxSystem {
       });
     }
 
-    // Green speed lightning flickers around the white wind tornado
     for (let b = 0; b < 5; b++) {
       const pts = Array.from({ length: 7 }, () => new THREE.Vector3());
       const line = new THREE.Line(
@@ -287,85 +293,93 @@ export class QuicksilverVfxSystem {
       this.tornadoCenter.set(center.x, 0, center.z);
       this.tornadoGroup.position.copy(this.tornadoCenter);
       this.tornadoDmgTimer = 0;
+      this.impactPool.spawnShockRing(center, this.palColors.windRingHex, 0.5, 4.2, 1.4, 0.36, 1.9);
     }
   }
 
   public spawnBlitzDash(fromPos: THREE.Vector3, toPos: THREE.Vector3, yaw: number): void {
     this.spawnAfterimage(fromPos, yaw);
+    this.impactPool.spawnShockRing(fromPos, this.palColors.lightningHex, 0.35, 2.2, 0.9, 0.24, 2.1);
+
     for (let k = 0; k < 2; k++) {
-      const pts = Array.from({ length: 8 }, () => new THREE.Vector3());
-      const mat = new THREE.LineBasicMaterial({
-        color: k === 0 ? this.palColors.lightningHex : this.palColors.streakHex,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
+      const beam = new RobloxBeam({
+        texture: 'lightning',
+        color0: '#FFFFFF',
+        color1: k === 0 ? this.palColors.lightningHex : this.palColors.streakHex,
+        width0: 0.32,
+        width1: 0.14,
+        glow: 2.3,
+        opacity: 0.96,
+        segments: 10,
+        textureSpeed: 12,
+        textureRepeat: 2.0,
       });
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat);
-      this._tmpA.set(fromPos.x, fromPos.y + 0.95 + (k - 0.5) * 0.25, fromPos.z);
-      this._tmpB.set(toPos.x, toPos.y + 0.95 + (k - 0.5) * 0.25, toPos.z);
-      this.randomizeLightning(line, this._tmpA, this._tmpB, 0.45);
-      this.group.add(line);
-      this.dashBolts.push({
-        line,
-        mat,
+      const start = new THREE.Vector3(fromPos.x, fromPos.y + 0.95 + (k - 0.5) * 0.25, fromPos.z);
+      const end = new THREE.Vector3(toPos.x, toPos.y + 0.95 + (k - 0.5) * 0.25, toPos.z);
+      beam.updatePoints(start, end, 0.016, undefined, undefined, 0.28);
+      this.group.add(beam.mesh);
+      this.dashBeams.push({
+        beam,
+        start,
+        end,
         age: 0,
-        duration: 0.22,
+        duration: 0.24,
       });
     }
   }
 
   public spawnPunchImpact(worldPos: THREE.Vector3, isFinisher: boolean): void {
-    const g = new THREE.Group();
-    g.position.set(
-      worldPos.x + (Math.random() - 0.5) * 0.4,
-      worldPos.y + 0.9 + (Math.random() - 0.5) * 0.45,
-      worldPos.z + (Math.random() - 0.5) * 0.4,
+    this._tmpPos.set(
+      worldPos.x + (Math.random() - 0.5) * 0.35,
+      worldPos.y + 0.95 + (Math.random() - 0.5) * 0.4,
+      worldPos.z + (Math.random() - 0.5) * 0.35,
     );
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: isFinisher ? this.palColors.finisherRingHex : this.palColors.punchRingHex,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(
-      isFinisher ? this.finisherRingGeo : this.punchRingGeo,
-      ringMat,
+    this._tmpRot.set((Math.random() - 0.5) * 0.9, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.9);
+    this.impactPool.spawnSlash(
+      this._tmpPos,
+      this._tmpRot,
+      isFinisher ? this.palColors.finisherRingHex : this.palColors.punchRingHex,
+      0.45,
+      isFinisher ? 2.8 : 1.55,
+      isFinisher ? 0.3 : 0.18,
+      14,
+      2.15,
     );
-    ring.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
-    g.add(ring);
-
-    const streakMat = new THREE.MeshBasicMaterial({
-      color: this.palColors.streakHex,
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const streak = new THREE.Mesh(
-      isFinisher ? this.finisherStreakGeo : this.punchStreakGeo,
-      streakMat,
+    this.impactPool.spawnShockRing(
+      this._tmpPos,
+      isFinisher ? '#FFFFFF' : this.palColors.streakHex,
+      0.25,
+      isFinisher ? 3.2 : 1.6,
+      0.85,
+      isFinisher ? 0.34 : 0.2,
+      2.1,
     );
-    streak.rotation.set((Math.random() - 0.5) * 1.2, Math.random() * Math.PI * 2, 0);
-    g.add(streak);
 
-    this.group.add(g);
-    this.punchBursts.push({
-      group: g,
-      ring,
-      streak,
-      age: 0,
-      duration: isFinisher ? 0.45 : 0.18,
-      isFinisher,
-    });
+    const burstCount = isFinisher ? 12 : 5;
+    for (let i = 0; i < burstCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = (isFinisher ? 8.5 : 5.2) * (0.6 + Math.random() * 0.6);
+      this._tmpVel.set(Math.cos(a) * spd, (Math.random() - 0.2) * spd * 0.6, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i === 0 && isFinisher ? 'starburst' : 'bolt',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        drag: 2.8,
+        life: isFinisher ? 0.3 : 0.18,
+        sizeStart: isFinisher ? 0.42 : 0.22,
+        sizeEnd: 0.04,
+        colorStart: '#FFFFFF',
+        colorEnd: this.palColors.lightningHex,
+        glow: 2.2,
+        velocityStretch: 0.08,
+      });
+    }
   }
 
   public spawnTimeStop(center: THREE.Vector3): boolean {
     if (this.timeStopState) return false;
 
-    // Simple, clean translucent stasis sphere WITHOUT clutter, sparks, or extra decorations
     const mat = new THREE.MeshBasicMaterial({
       color: this.palColors.timeStopHex,
       transparent: true,
@@ -377,6 +391,8 @@ export class QuicksilverVfxSystem {
     mesh.position.set(center.x, 0.9, center.z);
     mesh.scale.setScalar(0.35);
     this.group.add(mesh);
+
+    this.impactPool.spawnShockRing(center, this.palColors.lightningHex, 0.4, 5.2, 1.1, 0.4, 2.0);
 
     this.timeStopState = {
       mesh,
@@ -395,11 +411,12 @@ export class QuicksilverVfxSystem {
 
   private spawnAfterimage(pos: THREE.Vector3, yaw: number): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: this.palColors.afterimageHex,
+      color: new THREE.Color(this.palColors.afterimageHex).multiplyScalar(1.45),
       transparent: true,
       opacity: 0.36,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const g = new THREE.Group();
     const torso = new THREE.Mesh(this.ghostTorsoGeo, mat);
@@ -458,8 +475,49 @@ export class QuicksilverVfxSystem {
     const safeDt = Math.min(dt, 0.05);
     this.animTime += safeDt;
 
-    // 1. Super Speed green lightning & trail afterimages
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
+    // 1. Super Speed lightning, dual trails & afterimages
     const showSpeedVfx = speedEffectsActive && (horizontalSpeed > 2.2 || this.tornadoActive);
+    const cosY = Math.cos(playerYaw);
+    const sinY = Math.sin(playerYaw);
+    this._tmpA.set(playerPos.x + cosY * 0.34, playerPos.y + 1.15, playerPos.z - sinY * 0.34);
+    this._tmpB.set(playerPos.x - cosY * 0.34, playerPos.y + 1.15, playerPos.z + sinY * 0.34);
+    const emitTrails = speedEffectsActive && horizontalSpeed > 3.2;
+    this.speedTrailLeft.update(safeDt, emitTrails, this._tmpA);
+    this.speedTrailRight.update(safeDt, emitTrails, this._tmpB);
+
+    if (emitTrails) {
+      this.speedSparkAccum += safeDt * 28;
+      while (this.speedSparkAccum >= 1) {
+        this.speedSparkAccum -= 1;
+        this._tmpPos.set(
+          playerPos.x + (Math.random() - 0.5) * 0.65,
+          playerPos.y + 0.3 + Math.random() * 1.2,
+          playerPos.z + (Math.random() - 0.5) * 0.65,
+        );
+        this._tmpVel.set(
+          (Math.random() - 0.5) * 1.5,
+          0.5 + Math.random() * 1.2,
+          (Math.random() - 0.5) * 1.5,
+        );
+        this.particlePool.emit({
+          sprite: Math.random() > 0.45 ? 'bolt' : 'spark',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          life: 0.22,
+          sizeStart: 0.22,
+          sizeEnd: 0.04,
+          colorStart: '#FFFFFF',
+          colorEnd: this.palColors.lightningHex,
+          glow: 2.1,
+        });
+      }
+    } else {
+      this.speedSparkAccum = 0;
+    }
+
     for (let i = 0; i < this.speedBolts.length; i++) {
       const line = this.speedBolts[i];
       line.visible = showSpeedVfx;
@@ -489,16 +547,16 @@ export class QuicksilverVfxSystem {
       this.ghostSpawnAccum = 0;
     }
 
-    for (let i = this.dashBolts.length - 1; i >= 0; i--) {
-      const db = this.dashBolts[i];
+    for (let i = this.dashBeams.length - 1; i >= 0; i--) {
+      const db = this.dashBeams[i];
       db.age += safeDt;
       const u = Math.min(1, db.age / db.duration);
-      db.mat.opacity = 0.95 * (1 - u);
+      db.beam.setOpacity(0.96 * (1 - u));
+      db.beam.updatePoints(db.start, db.end, safeDt, undefined, undefined, 0.22);
       if (u >= 1) {
-        this.group.remove(db.line);
-        db.line.geometry.dispose();
-        db.mat.dispose();
-        this.dashBolts.splice(i, 1);
+        this.group.remove(db.beam.mesh);
+        db.beam.dispose();
+        this.dashBeams.splice(i, 1);
       }
     }
 
@@ -514,24 +572,7 @@ export class QuicksilverVfxSystem {
       }
     }
 
-    // 2. Rapid Punch impact bursts
-    for (let i = this.punchBursts.length - 1; i >= 0; i--) {
-      const b = this.punchBursts[i];
-      b.age += safeDt;
-      const p = Math.min(1, b.age / b.duration);
-      const sc = b.isFinisher ? 1 + p * 5.2 : 1 + p * 2.4;
-      b.ring.scale.setScalar(sc);
-      (b.ring.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.9;
-      (b.streak.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.85;
-      if (p >= 1) {
-        this.group.remove(b.group);
-        (b.ring.material as THREE.Material).dispose();
-        (b.streak.material as THREE.Material).dispose();
-        this.punchBursts.splice(i, 1);
-      }
-    }
-
-    // 3. Wind Tornado
+    // 2. Wind Tornado
     if (this.tornadoActive) {
       for (let i = 0; i < this.tornadoRings.length; i++) {
         const ring = this.tornadoRings[i];
@@ -555,6 +596,32 @@ export class QuicksilverVfxSystem {
         this._tmpA.set(Math.cos(a0) * 1.5, 0.35, Math.sin(a0) * 1.5);
         this._tmpB.set(Math.cos(a0 + 1.1) * 4.8, 4.4, Math.sin(a0 + 1.1) * 4.8);
         this.randomizeLightning(this.tornadoBolts[b], this._tmpA, this._tmpB, 0.65);
+      }
+
+      this.tornadoParticleAccum += safeDt * 34;
+      while (this.tornadoParticleAccum >= 1) {
+        this.tornadoParticleAccum -= 1;
+        const hFrac = Math.random();
+        const rad = 1.45 + hFrac * 3.5;
+        const a = Math.random() * Math.PI * 2;
+        this._tmpPos.set(
+          this.tornadoCenter.x + Math.cos(a) * rad,
+          0.35 + hFrac * 4.2,
+          this.tornadoCenter.z + Math.sin(a) * rad,
+        );
+        this._tmpVel.set(-Math.sin(a) * 6.5, 2.2, Math.cos(a) * 6.5);
+        this.particlePool.emit({
+          sprite: Math.random() > 0.4 ? 'leaf' : 'bolt',
+          pos: this._tmpPos,
+          vel: this._tmpVel,
+          life: 0.28,
+          sizeStart: 0.28,
+          sizeEnd: 0.06,
+          colorStart: '#FFFFFF',
+          colorEnd: this.palColors.lightningHex,
+          glow: 1.9,
+          velocityStretch: 0.06,
+        });
       }
 
       this.tornadoDmgTimer += safeDt;
@@ -611,7 +678,7 @@ export class QuicksilverVfxSystem {
       this.tornadoOrbits.clear();
     }
 
-    // 4. Time Stop simple translucent green expanding sphere
+    // 3. Time Stop translucent sphere
     if (this.timeStopState) {
       const ts = this.timeStopState;
       ts.age += safeDt;
@@ -655,7 +722,6 @@ export class QuicksilverVfxSystem {
             callbacks.onTimeFreezeChange?.(t.id, true);
           }
         }
-        // Clean up ids of NPCs that died/respawned
         for (const id of ts.frozenIds) {
           if (!this._aliveIds.has(id)) {
             ts.frozenIds.delete(id);
@@ -671,6 +737,11 @@ export class QuicksilverVfxSystem {
   ): void {
     this.tornadoActive = false;
     this.tornadoGroup.visible = false;
+    this.speedTrailLeft.reset();
+    this.speedTrailRight.reset();
+    this.particlePool.clear();
+    this.impactPool.clear();
+
     for (const id of this.tornadoOrbits.keys()) {
       onWindRelease?.(id);
     }
@@ -686,34 +757,27 @@ export class QuicksilverVfxSystem {
     }
 
     for (const l of this.speedBolts) l.visible = false;
-    for (const db of this.dashBolts) {
-      this.group.remove(db.line);
-      db.line.geometry.dispose();
-      db.mat.dispose();
+    for (const db of this.dashBeams) {
+      this.group.remove(db.beam.mesh);
+      db.beam.dispose();
     }
-    this.dashBolts.length = 0;
+    this.dashBeams.length = 0;
     for (const g of this.afterimages) {
       this.group.remove(g.mesh);
       g.mat.dispose();
     }
     this.afterimages.length = 0;
-    for (const b of this.punchBursts) {
-      this.group.remove(b.group);
-      (b.ring.material as THREE.Material).dispose();
-      (b.streak.material as THREE.Material).dispose();
-    }
-    this.punchBursts.length = 0;
   }
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
+    this.speedTrailLeft.dispose();
+    this.speedTrailRight.dispose();
     this.ghostTorsoGeo.dispose();
     this.ghostHeadGeo.dispose();
     this.ghostLegsGeo.dispose();
-    this.punchRingGeo.dispose();
-    this.finisherRingGeo.dispose();
-    this.punchStreakGeo.dispose();
-    this.finisherStreakGeo.dispose();
     this.timeStopSphereGeo.dispose();
     for (const r of this.tornadoRings) {
       r.geometry.dispose();

@@ -482,6 +482,14 @@ export class RemotePlayerSystem {
     return true;
   }
 
+  private npcPosResolver?: (id: string, out: THREE.Vector3) => boolean;
+
+  public setNpcPositionResolver(
+    fn?: (id: string, out: THREE.Vector3) => boolean,
+  ): void {
+    this.npcPosResolver = fn;
+  }
+
   private _localPlayerInfo?: {
     playerId: string | null;
     pos: THREE.Vector3;
@@ -502,6 +510,10 @@ export class RemotePlayerSystem {
       out.set(tgt.position.x, tgt.position.y + 1.1, tgt.position.z);
       return true;
     }
+    if (this.npcPosResolver?.(id, out)) {
+      out.y += 1.1;
+      return true;
+    }
     return false;
   }
 
@@ -516,6 +528,10 @@ export class RemotePlayerSystem {
     const tgt = this.actorsByPlayerId.get(id) ?? this.actors.get(id);
     if (tgt && !tgt.inSelector && !tgt.dead && tgt.hp > 0) {
       tgt.rig.head.getWorldPosition(out);
+      return true;
+    }
+    if (this.npcPosResolver?.(id, out)) {
+      out.y += 1.55;
       return true;
     }
     return false;
@@ -857,6 +873,7 @@ export class RemotePlayerSystem {
   private resetActorTransientVisuals(
     a: RemotePlayerActor,
     clearVfxInstances = false,
+    preservePhoenixRevive = false,
   ): void {
     a.localParalyzeTimer = 0;
     a.localMindControlParalysis = false;
@@ -923,7 +940,9 @@ export class RemotePlayerSystem {
     a.painTargetId = null;
     a.painLength = 12;
     a.greenChargeActive = false;
-    a.phoenixRevivePhase = 'none';
+    if (!preservePhoenixRevive) {
+      a.phoenixRevivePhase = 'none';
+    }
     a.widowTaserShockTimer = 0;
     a.widowTaserArcAccum = 0;
     a.widowGrappleTimer = 0;
@@ -957,7 +976,9 @@ export class RemotePlayerSystem {
       a.vfx.agatha?.stopAbsorbTendrils(a.targetId);
       a.vfx.agatha?.updateAbsorptionShield(false, a.position, 0);
       a.vfx.phoenix?.updatePainTelekinetic(false, null, null, 0);
-      a.vfx.phoenix?.updateSpecialRevival(0, 'none', null, null, a.yaw, 0, 4.0);
+      if (!preservePhoenixRevive) {
+        a.vfx.phoenix?.updateSpecialRevival(0, 'none', null, null, a.yaw, 0, 4.0);
+      }
     }
   }
 
@@ -1417,7 +1438,12 @@ export class RemotePlayerSystem {
         } else if (!existing.dead && !info.alive) {
           existing.dead = true;
           existing.ragdollActive = true;
-          this.resetActorTransientVisuals(existing, false);
+          existing.localRagdollTimer = Math.max(existing.localRagdollTimer, 2.0);
+          existing.samples.length = 0;
+          existing.pendingJustJumped = false;
+          existing.pendingLandImpactSpeed = 0;
+          existing.rig.setEyesClosed(true);
+          this.resetActorTransientVisuals(existing, true);
         } else if (existing.dead && info.alive) {
           existing.dead = false;
           existing.hp = info.hp;
@@ -1429,8 +1455,13 @@ export class RemotePlayerSystem {
           existing.ragdollLaunchGraceTimer = 0;
           existing.ragdollAuthoritativeUntilMs = 0;
           existing.ragdollRecoveryTimer = 0;
+          existing.samples.length = 0;
+          existing.pendingJustJumped = false;
+          existing.pendingLandImpactSpeed = 0;
           existing.ragdoll.reset();
-          this.resetActorTransientVisuals(existing, true);
+          const preservePhoenix =
+            existing.phoenixRevivePhase !== 'none' && existing.phoenixReviveElapsed < 0.8;
+          this.resetActorTransientVisuals(existing, true, preservePhoenix);
           existing.rig.root.visible = true;
           existing.rig.setOpacity(existing.invisible ? 0.06 : 1);
           existing.animator.reset(
@@ -1620,7 +1651,9 @@ export class RemotePlayerSystem {
         normalizedState.y - lastSample.state.y,
         normalizedState.z - lastSample.state.z,
       );
-      const respawned = lastSample.state.dead && !normalizedState.dead;
+      const respawned =
+        (actor.dead && !normalizedState.dead) ||
+        Boolean(lastSample && lastSample.state.dead && !normalizedState.dead);
       if (jumpDist > 22 || respawned) {
         actor.samples.length = 0;
         actor.position.set(normalizedState.x, normalizedState.y, normalizedState.z);
@@ -1630,6 +1663,7 @@ export class RemotePlayerSystem {
         if (respawned) {
           actor.ragdollActive = false;
           actor.wasRagdoll = false;
+          actor.localRagdollTimer = 0;
           actor.ragdoll.reset();
           actor.animator.reset(
             actor.rig,
@@ -1675,6 +1709,10 @@ export class RemotePlayerSystem {
     actor.ragdollActive = Boolean(state.ragdoll || state.dead || actor.localRagdollTimer > 0);
     if (state.dead) {
       if (justDied) {
+        actor.samples.length = 0;
+        actor.localRagdollTimer = Math.max(actor.localRagdollTimer, 2.0);
+        actor.pendingJustJumped = false;
+        actor.pendingLandImpactSpeed = 0;
         this.resetActorTransientVisuals(actor, true);
       }
       actor.spawnProtected = false;
@@ -1686,11 +1724,16 @@ export class RemotePlayerSystem {
       actor.rig.root.visible = true;
       actor.rig.setOpacity(actor.invisible ? 0.06 : 1);
       if (justRespawned) {
+        actor.samples.length = 0;
+        actor.pendingJustJumped = false;
+        actor.pendingLandImpactSpeed = 0;
         actor.localRagdollTimer = 0;
         actor.ragdollActive = false;
         actor.wasRagdoll = false;
         actor.ragdoll.reset();
-        this.resetActorTransientVisuals(actor, true);
+        const preservePhoenix =
+          actor.phoenixRevivePhase !== 'none' && actor.phoenixReviveElapsed < 0.8;
+        this.resetActorTransientVisuals(actor, true, preservePhoenix);
         actor.animator.reset(
           actor.rig,
           actor.archetype,
@@ -1766,10 +1809,18 @@ export class RemotePlayerSystem {
     a.shieldKind = vitals.shieldKind;
     a.shieldRemaining = vitals.shieldRemaining;
     if (!vitals.alive) {
+      a.samples.length = 0;
+      a.pendingJustJumped = false;
+      a.pendingLandImpactSpeed = 0;
+      a.localRagdollTimer = Math.max(a.localRagdollTimer, 2.0);
+      a.rig.setEyesClosed(true);
       this.resetActorTransientVisuals(a, true);
       a.ragdollActive = true;
       a.shieldRemaining = 0;
     } else if (wasDead && vitals.alive) {
+      a.samples.length = 0;
+      a.pendingJustJumped = false;
+      a.pendingLandImpactSpeed = 0;
       a.ragdollActive = false;
       a.wasRagdoll = false;
       a.localRagdollTimer = 0;
@@ -1778,7 +1829,9 @@ export class RemotePlayerSystem {
       a.ragdollAuthoritativeUntilMs = 0;
       a.ragdollRecoveryTimer = 0;
       a.ragdoll.reset();
-      this.resetActorTransientVisuals(a, true);
+      const preservePhoenix =
+        a.phoenixRevivePhase !== 'none' && a.phoenixReviveElapsed < 0.8;
+      this.resetActorTransientVisuals(a, true, preservePhoenix);
       a.rig.root.visible = !a.inSelector;
       a.animator.reset(
         a.rig,
@@ -3816,7 +3869,8 @@ export class RemotePlayerSystem {
     }
 
     const baseAlpha = a.invisible ? 0.06 : 1;
-    a.rig.setOpacity(Math.min(baseAlpha, a.teleportAlpha, spawnAlpha));
+    const phoenixRiseAlpha = a.phoenixRevivePhase === 'rising' ? 0 : 1;
+    a.rig.setOpacity(Math.min(baseAlpha, a.teleportAlpha, spawnAlpha, phoenixRiseAlpha));
 
     // 3. Darkhold Books (Scarlet crimson & Agatha purple)
     const isAgatha = a.characterId === 'agatha-harkness' || hasStolen('agatha-darkhold');
@@ -4163,7 +4217,7 @@ export class RemotePlayerSystem {
       if (thorBeamOn && a.thorStormBeamGoalDir.lengthSq() > 0.01) {
         a.thorStormBeamDir.lerp(a.thorStormBeamGoalDir, Math.min(1, safeDt * 16)).normalize();
       }
-      const beamOrigin = this._tmpChest.addVectors(this._tmpHandL, this._tmpHandR).multiplyScalar(0.5);
+      const beamOrigin = this._tmpB.addVectors(this._tmpHandL, this._tmpHandR).multiplyScalar(0.5);
       th.updateStormBeam(
         thorBeamOn,
         beamOrigin,
@@ -4653,7 +4707,7 @@ export class RemotePlayerSystem {
         a.dead ||
         a.localRagdollTimer > 0 ||
         serverRagdollHold ||
-        Boolean(latestSample?.ragdoll);
+        (!a.dead && Boolean(latestSample && !latestSample.dead && latestSample.ragdoll));
       if (!a.dead && a.hp > 0) {
         a.rig.root.visible = true;
         a.rig.setOpacity(a.invisible ? 0.06 : 1);

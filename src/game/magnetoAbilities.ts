@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 export type MagnetoVfxTheme = 'purple' | 'green';
 
@@ -11,28 +16,41 @@ let cachedGreenShockwaveRingTex: THREE.CanvasTexture | null = null;
 function createGlowTexture(theme: MagnetoVfxTheme): THREE.CanvasTexture {
   if (theme === 'green' && cachedGreenGlowTex) return cachedGreenGlowTex;
   if (theme === 'purple' && cachedPurpleGlowTex) return cachedPurpleGlowTex;
-  const size = 128;
+  const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-  if (theme === 'green') {
-    grad.addColorStop(0.0, 'rgba(240, 255, 245, 1)');
-    grad.addColorStop(0.28, 'rgba(92, 255, 148, 0.85)');
-    grad.addColorStop(0.65, 'rgba(34, 212, 92, 0.35)');
-    grad.addColorStop(1.0, 'rgba(12, 96, 40, 0)');
-  } else {
-    grad.addColorStop(0.0, 'rgba(255, 240, 255, 1)');
-    grad.addColorStop(0.28, 'rgba(216, 128, 255, 0.85)');
-    grad.addColorStop(0.65, 'rgba(146, 42, 240, 0.35)');
-    grad.addColorStop(1.0, 'rgba(70, 12, 130, 0)');
+  ctx.imageSmoothingEnabled = false;
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - half, y - half) / (size * 0.48);
+      if (d > 1) continue;
+      const band = d < 0.24 ? 1.0 : d < 0.5 ? 0.78 : d < 0.78 ? 0.36 : 0.14;
+      if (theme === 'green') {
+        ctx.fillStyle =
+          d < 0.24
+            ? `rgba(240, 255, 245, ${band})`
+            : d < 0.56
+              ? `rgba(92, 255, 148, ${band})`
+              : `rgba(34, 212, 92, ${band})`;
+      } else {
+        ctx.fillStyle =
+          d < 0.24
+            ? `rgba(255, 240, 255, ${band})`
+            : d < 0.56
+              ? `rgba(216, 128, 255, ${band})`
+              : `rgba(146, 42, 240, ${band})`;
+      }
+      ctx.fillRect(x, y, 1, 1);
+    }
   }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   if (theme === 'green') cachedGreenGlowTex = tex;
   else cachedPurpleGlowTex = tex;
@@ -42,28 +60,31 @@ function createGlowTexture(theme: MagnetoVfxTheme): THREE.CanvasTexture {
 function createShockwaveRingTexture(theme: MagnetoVfxTheme): THREE.CanvasTexture {
   if (theme === 'green' && cachedGreenShockwaveRingTex) return cachedGreenShockwaveRingTex;
   if (theme === 'purple' && cachedShockwaveRingTex) return cachedShockwaveRingTex;
-  const size = 128;
+  const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, half * 0.52, half, half, half * 0.98);
-  if (theme === 'green') {
-    grad.addColorStop(0.0, 'rgba(64, 240, 128, 0)');
-    grad.addColorStop(0.6, 'rgba(48, 224, 108, 0.72)');
-    grad.addColorStop(0.82, 'rgba(210, 255, 224, 0.96)');
-    grad.addColorStop(1.0, 'rgba(18, 148, 60, 0)');
-  } else {
-    grad.addColorStop(0.0, 'rgba(200, 90, 255, 0)');
-    grad.addColorStop(0.6, 'rgba(186, 72, 255, 0.72)');
-    grad.addColorStop(0.82, 'rgba(245, 210, 255, 0.96)');
-    grad.addColorStop(1.0, 'rgba(120, 20, 195, 0)');
+  ctx.imageSmoothingEnabled = false;
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - half, y - half) / (size * 0.48);
+      if (d < 0.54 || d > 0.96) continue;
+      const core = d > 0.72 && d < 0.86;
+      if (theme === 'green') {
+        ctx.fillStyle = core ? 'rgba(210, 255, 224, 0.96)' : 'rgba(48, 224, 108, 0.65)';
+      } else {
+        ctx.fillStyle = core ? 'rgba(245, 210, 255, 0.96)' : 'rgba(186, 72, 255, 0.65)';
+      }
+      ctx.fillRect(x, y, 1, 1);
+    }
   }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   if (theme === 'green') cachedGreenShockwaveRingTex = tex;
   else cachedShockwaveRingTex = tex;
@@ -84,7 +105,6 @@ function buildMetalDebrisMesh(
 ): THREE.Group {
   const g = new THREE.Group();
   if (kind % 3 === 0) {
-    // Steel I-beam section
     const web = new THREE.Mesh(DEBRIS_WEB_GEO, metalMat);
     const flangeA = new THREE.Mesh(DEBRIS_FLANGE_GEO, darkMat);
     flangeA.position.y = 0.08;
@@ -92,12 +112,10 @@ function buildMetalDebrisMesh(
     flangeB.position.y = -0.08;
     g.add(web, flangeA, flangeB);
   } else if (kind % 3 === 1) {
-    // Jagged heavy armor plate
     const plate = new THREE.Mesh(DEBRIS_PLATE_GEO, darkMat);
     const rib = new THREE.Mesh(DEBRIS_RIB_GEO, metalMat);
     g.add(plate, rib);
   } else {
-    // Chunky metallic gear/mass
     const chunk = new THREE.Mesh(DEBRIS_CHUNK_GEO, metalMat);
     chunk.scale.set(1.2, 0.65, 1.0);
     const bolt = new THREE.Mesh(DEBRIS_BOLT_GEO, darkMat);
@@ -108,6 +126,7 @@ function buildMetalDebrisMesh(
 
 interface MetalProjectile {
   group: THREE.Group;
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   spin: THREE.Vector3;
@@ -165,9 +184,12 @@ export class MagnetoVfxSystem {
   private readonly lightningMat: THREE.LineBasicMaterial;
   private readonly meteorLightningMat: THREE.LineBasicMaterial;
 
+  private readonly particlePool = new RobloxParticlePool(260, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(10, 16);
+
   private readonly projectiles: MetalProjectile[] = [];
   private readonly bursts: ImpactBurst[] = [];
-  private readonly impactRingGeo = new THREE.RingGeometry(0.4, 0.9, 32);
+  private readonly impactRingGeo = new THREE.RingGeometry(0.4, 0.9, 28);
   private readonly meteorCoreGeo = new THREE.DodecahedronGeometry(1.02, 1);
   private readonly meteorLobeGeo = new THREE.DodecahedronGeometry(0.56, 0);
 
@@ -177,6 +199,7 @@ export class MagnetoVfxSystem {
   private readonly shieldNodes: THREE.Mesh[] = [];
   private shieldBlend = 0;
   private shieldActive = false;
+  private shieldSparkAccum = 0;
 
   // Meteor sequence state
   private meteorState: {
@@ -186,6 +209,8 @@ export class MagnetoVfxSystem {
     coreGroup: THREE.Group;
     boulderGroup: THREE.Group;
     aura: THREE.Sprite;
+    trail: RobloxTrail;
+    sparkAccum: number;
     shards: Array<{
       mesh: THREE.Object3D;
       startOffset: THREE.Vector3;
@@ -214,6 +239,7 @@ export class MagnetoVfxSystem {
   private readonly tornadoMotes: TornadoMote[] = [];
   private tornadoBlend = 0;
   private tornadoDamageTimer = 0;
+  private tornadoVfxAccum = 0;
   private readonly tornadoOrbits = new Map<string, TornadoNpcOrbit>();
   private readonly tornadoReleasedIds = new Set<string>();
 
@@ -221,6 +247,8 @@ export class MagnetoVfxSystem {
   private readonly _tmpB = new THREE.Vector3();
   private readonly _tmpPos = new THREE.Vector3();
   private readonly _tmpDir = new THREE.Vector3();
+  private readonly _tmpVel = new THREE.Vector3();
+  private readonly _tmpEuler = new THREE.Euler();
   private readonly _activeIds = new Set<string>();
   private animTime = 0;
 
@@ -229,6 +257,8 @@ export class MagnetoVfxSystem {
     this.glowTex = createGlowTexture(theme);
     this.ringTex = createShockwaveRingTexture(theme);
     const isGreen = theme === 'green';
+
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
 
     this.metalMat = new THREE.MeshStandardMaterial({
       color: 0xb6becb,
@@ -240,9 +270,8 @@ export class MagnetoVfxSystem {
       roughness: 0.38,
       metalness: 0.85,
       emissive: new THREE.Color(isGreen ? 0x0f5c28 : 0x3a0f5c),
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.35,
     });
-    // Stylized cartoon boulder palette (warm slate-umber & chiseled highlights)
     this.stoneMainMat = new THREE.MeshStandardMaterial({
       color: 0x6f6866,
       roughness: 0.86,
@@ -264,26 +293,35 @@ export class MagnetoVfxSystem {
     this.purpleCoreMat = new THREE.MeshBasicMaterial({
       color: isGreen ? 0x38e86c : 0xd06bff,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     this.lightningMat = new THREE.LineBasicMaterial({
       color: isGreen ? 0x7effaa : 0xe299ff,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
     this.meteorLightningMat = new THREE.LineBasicMaterial({
       color: isGreen ? 0x52f288 : 0xdc88ff,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
 
     this.impactRingGeo.rotateX(-Math.PI / 2);
     this.initShieldVisual();
     this.initTornadoVisual();
+  }
+
+  private getThemeColors(): { bright: string; primary: string; deep: string } {
+    return this.theme === 'green'
+      ? { bright: '#D8FFE6', primary: '#38F278', deep: '#16A34A' }
+      : { bright: '#F8DCFF', primary: '#C864FF', deep: '#7C2AE8' };
   }
 
   public getTheme(): MagnetoVfxTheme {
@@ -294,6 +332,7 @@ export class MagnetoVfxSystem {
     if (this.theme === theme) return;
     this.theme = theme;
     const isGreen = theme === 'green';
+    const colors = this.getThemeColors();
     this.glowTex = createGlowTexture(theme);
     this.ringTex = createShockwaveRingTexture(theme);
 
@@ -306,16 +345,18 @@ export class MagnetoVfxSystem {
       ? [0x38e86c, 0xc8ffd8, 0x1eb852, 0x46e67a]
       : [0xd06bff, 0xf2ccff, 0x9a3bff, 0xc26bff];
     for (let i = 0; i < this.shieldRings.length; i++) {
-      (this.shieldRings[i].material as THREE.MeshBasicMaterial).color.setHex(shieldHexes[i] ?? shieldHexes[0]);
+      (this.shieldRings[i].material as THREE.MeshBasicMaterial).color
+        .setHex(shieldHexes[i] ?? shieldHexes[0])
+        .multiplyScalar(1.35);
     }
 
     const tornadoRingHexes = isGreen
       ? [0x2ee66b, 0x6ef79a, 0xb8ffd0, 0x1eb852]
       : [0xbf63ff, 0xd98cff, 0xe9b8ff, 0xa64dff];
     for (let i = 0; i < this.tornadoRings.length; i++) {
-      (this.tornadoRings[i].material as THREE.MeshBasicMaterial).color.setHex(
-        tornadoRingHexes[i] ?? tornadoRingHexes[0],
-      );
+      (this.tornadoRings[i].material as THREE.MeshBasicMaterial).color
+        .setHex(tornadoRingHexes[i] ?? tornadoRingHexes[0])
+        .multiplyScalar(1.35);
     }
 
     for (let i = 0; i < this.tornadoRibbons.length; i++) {
@@ -340,12 +381,14 @@ export class MagnetoVfxSystem {
         mat.map = this.glowTex;
         mat.needsUpdate = true;
       }
+      p.trail.setColors(colors.bright, colors.deep, 1.85);
     }
 
     if (this.meteorState) {
       const mat = this.meteorState.aura.material as THREE.SpriteMaterial;
       mat.map = this.glowTex;
       mat.needsUpdate = true;
+      this.meteorState.trail.setColors(colors.bright, colors.deep, 2.0);
     }
   }
 
@@ -353,21 +396,21 @@ export class MagnetoVfxSystem {
     this.shieldGroup.visible = false;
 
     const isGreen = this.theme === 'green';
-    // 3 thin rotating orbital magnetic field rings (never obscures character inside)
-    const ringGeoA = new THREE.TorusGeometry(1.18, 0.022, 8, 44);
-    const ringGeoB = new THREE.TorusGeometry(1.06, 0.018, 8, 40);
-    const ringGeoC = new THREE.TorusGeometry(1.26, 0.016, 8, 44);
+    const ringGeoA = new THREE.TorusGeometry(1.18, 0.024, 8, 40);
+    const ringGeoB = new THREE.TorusGeometry(1.06, 0.02, 8, 36);
+    const ringGeoC = new THREE.TorusGeometry(1.26, 0.018, 8, 40);
     const matA = new THREE.MeshBasicMaterial({
-      color: isGreen ? 0x38e86c : 0xd06bff,
+      color: new THREE.Color(isGreen ? 0x38e86c : 0xd06bff).multiplyScalar(1.35),
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const matB = matA.clone();
-    matB.color.setHex(isGreen ? 0xc8ffd8 : 0xf2ccff);
+    matB.color.setHex(isGreen ? 0xc8ffd8 : 0xf2ccff).multiplyScalar(1.35);
     const matC = matA.clone();
-    matC.color.setHex(isGreen ? 0x1eb852 : 0x9a3bff);
+    matC.color.setHex(isGreen ? 0x1eb852 : 0x9a3bff).multiplyScalar(1.35);
 
     const r1 = new THREE.Mesh(ringGeoA, matA);
     r1.rotation.x = Math.PI * 0.42;
@@ -379,22 +422,21 @@ export class MagnetoVfxSystem {
     this.shieldRings.push(r1, r2, r3);
     this.shieldGroup.add(r1, r2, r3);
 
-    // Subtle translucent geodesic magnetic shell
     const domeGeo = new THREE.IcosahedronGeometry(1.18, 1);
     const domeMat = new THREE.MeshBasicMaterial({
       color: isGreen ? 0x46e67a : 0xc26bff,
       wireframe: true,
       transparent: true,
-      opacity: 0.18,
+      opacity: 0.2,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const dome = new THREE.Mesh(domeGeo, domeMat);
     this.shieldRings.push(dome);
     this.shieldGroup.add(dome);
 
-    // Orbiting small metallic rivets on field perimeter
-    const rivetGeo = new THREE.OctahedronGeometry(0.065, 0);
+    const rivetGeo = new THREE.OctahedronGeometry(0.068, 0);
     for (let i = 0; i < 6; i++) {
       const m = new THREE.Mesh(rivetGeo, this.metalMat);
       this.shieldNodes.push(m);
@@ -408,22 +450,22 @@ export class MagnetoVfxSystem {
     this.tornadoGroup.visible = false;
 
     const isGreen = this.theme === 'green';
-    // 1. Smooth glowing translucent magnetic vortex rings at tiered funnel radii
     const ringSpecs: Array<{ r: number; tube: number; y: number; color: number; op: number }> = [
-      { r: 1.55, tube: 0.045, y: 0.28, color: isGreen ? 0x2ee66b : 0xbf63ff, op: 0.56 },
-      { r: 2.35, tube: 0.052, y: 1.25, color: isGreen ? 0x6ef79a : 0xd98cff, op: 0.52 },
-      { r: 3.35, tube: 0.048, y: 2.55, color: isGreen ? 0xb8ffd0 : 0xe9b8ff, op: 0.46 },
-      { r: 4.45, tube: 0.042, y: 3.95, color: isGreen ? 0x1eb852 : 0xa64dff, op: 0.38 },
+      { r: 1.55, tube: 0.048, y: 0.28, color: isGreen ? 0x2ee66b : 0xbf63ff, op: 0.6 },
+      { r: 2.35, tube: 0.056, y: 1.25, color: isGreen ? 0x6ef79a : 0xd98cff, op: 0.54 },
+      { r: 3.35, tube: 0.05, y: 2.55, color: isGreen ? 0xb8ffd0 : 0xe9b8ff, op: 0.48 },
+      { r: 4.45, tube: 0.045, y: 3.95, color: isGreen ? 0x1eb852 : 0xa64dff, op: 0.42 },
     ];
     for (const spec of ringSpecs) {
-      const geo = new THREE.TorusGeometry(spec.r, spec.tube, 10, 48);
+      const geo = new THREE.TorusGeometry(spec.r, spec.tube, 8, 40);
       geo.rotateX(Math.PI * 0.5);
       const mat = new THREE.MeshBasicMaterial({
-        color: spec.color,
+        color: new THREE.Color(spec.color).multiplyScalar(1.35),
         transparent: true,
         opacity: spec.op,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const ring = new THREE.Mesh(geo, mat);
       ring.position.y = spec.y;
@@ -431,7 +473,6 @@ export class MagnetoVfxSystem {
       this.tornadoGroup.add(ring);
     }
 
-    // 2. Two continuous spiraling energy ribbons wrapping up the funnel
     for (let r = 0; r < 2; r++) {
       const pts: THREE.Vector3[] = [];
       for (let s = 0; s < 38; s++) pts.push(new THREE.Vector3());
@@ -439,15 +480,15 @@ export class MagnetoVfxSystem {
       const mat = new THREE.LineBasicMaterial({
         color: r === 0 ? (isGreen ? 0xc8ffd8 : 0xf0ccff) : (isGreen ? 0x38e86c : 0xc068ff),
         transparent: true,
-        opacity: r === 0 ? 0.65 : 0.48,
+        opacity: r === 0 ? 0.72 : 0.55,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
       });
       const ribbon = new THREE.Line(geo, mat);
       this.tornadoRibbons.push(ribbon);
       this.tornadoGroup.add(ribbon);
     }
 
-    // 3. Orbiting steel debris (beams, plates, chunks) following smooth tapered funnel
     for (let i = 0; i < 28; i++) {
       const mesh = buildMetalDebrisMesh(this.metalMat, this.darkMetalMat, i);
       const t = i / 28;
@@ -469,7 +510,6 @@ export class MagnetoVfxSystem {
       });
     }
 
-    // 4. 16 luminous rising magnetic motes swirling cleanly upward
     for (let m = 0; m < 16; m++) {
       const spMat = new THREE.SpriteMaterial({
         map: this.glowTex,
@@ -478,6 +518,7 @@ export class MagnetoVfxSystem {
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const sprite = new THREE.Sprite(spMat);
       sprite.scale.setScalar(0.55 + (m % 3) * 0.18);
@@ -490,7 +531,6 @@ export class MagnetoVfxSystem {
       });
     }
 
-    // 5. 8 smooth spiraling purple lightning arcs inside tornado funnel
     for (let b = 0; b < 8; b++) {
       const pts: THREE.Vector3[] = [];
       for (let s = 0; s < 10; s++) pts.push(new THREE.Vector3());
@@ -516,6 +556,7 @@ export class MagnetoVfxSystem {
   }
 
   public spawnMetalProjectile(origin: THREE.Vector3, target: THREE.Vector3, indexSeed = 0): void {
+    const colors = this.getThemeColors();
     const g = new THREE.Group();
     const chunk = buildMetalDebrisMesh(this.metalMat, this.darkMetalMat, indexSeed);
     chunk.scale.setScalar(0.95);
@@ -525,12 +566,13 @@ export class MagnetoVfxSystem {
       new THREE.SpriteMaterial({
         map: this.glowTex,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
-    glow.scale.setScalar(1.05);
+    glow.scale.setScalar(1.1);
     g.add(glow);
 
     const pts = Array.from({ length: 6 }, () => new THREE.Vector3());
@@ -543,12 +585,37 @@ export class MagnetoVfxSystem {
     g.position.copy(origin);
     this.group.add(g);
 
+    const trail = new RobloxTrail({
+      maxPoints: 14,
+      width: 0.44,
+      colorStart: colors.bright,
+      colorEnd: colors.deep,
+      glow: 1.85,
+      opacity: 0.9,
+      lifetime: 0.24,
+      texture: 'lightning',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
+
     const dir = this._tmpDir.copy(target).sub(origin);
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
     dir.normalize();
 
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos: origin,
+      colorStart: colors.bright,
+      colorEnd: colors.primary,
+      glow: 2.1,
+      sizeStart: 0.65,
+      sizeEnd: 0.1,
+      life: 0.18,
+    });
+
     this.projectiles.push({
       group: g,
+      trail,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(31),
       spin: new THREE.Vector3(6.5, 9.2, 4.4),
@@ -564,7 +631,6 @@ export class MagnetoVfxSystem {
     const matB = seed % 2 === 0 ? this.darkMetalMat : this.metalMat;
 
     if (seed % 3 === 0) {
-      // Twisted I-beam / girder jutting out with bent tip
       const baseSeg = new THREE.Mesh(DEBRIS_WEB_GEO, matA);
       baseSeg.scale.set(0.85, 0.9, 0.72);
       const bentTip = new THREE.Mesh(DEBRIS_FLANGE_GEO, matB);
@@ -573,7 +639,6 @@ export class MagnetoVfxSystem {
       bentTip.scale.set(0.75, 1.1, 0.55);
       g.add(baseSeg, bentTip);
     } else if (seed % 3 === 1) {
-      // Folded / warped armor shard
       const plateA = new THREE.Mesh(DEBRIS_PLATE_GEO, matA);
       plateA.scale.set(0.68, 0.9, 0.64);
       const plateB = new THREE.Mesh(DEBRIS_RIB_GEO, matB);
@@ -582,7 +647,6 @@ export class MagnetoVfxSystem {
       plateB.scale.set(0.9, 0.85, 1.15);
       g.add(plateA, plateB);
     } else {
-      // Jagged rebar / bent rod cluster
       const rodA = new THREE.Mesh(DEBRIS_BOLT_GEO, matA);
       rodA.scale.set(1.15, 0.9, 0.95);
       const rodB = new THREE.Mesh(DEBRIS_BOLT_GEO, matB);
@@ -596,12 +660,12 @@ export class MagnetoVfxSystem {
 
   public startMeteorSequence(playerPos: THREE.Vector3, aimTargetPos: THREE.Vector3): boolean {
     if (this.meteorState) return false;
+    const colors = this.getThemeColors();
 
     const coreGroup = new THREE.Group();
     const corePos = new THREE.Vector3(playerPos.x, playerPos.y + 4.1, playerPos.z);
     coreGroup.position.copy(corePos);
 
-    // Stylized cartoon boulder composite + randomly sized twisted embedded metal fragments
     const boulderGroup = new THREE.Group();
     const mainRock = new THREE.Mesh(this.meteorCoreGeo, this.stoneMainMat);
     mainRock.scale.set(1.06, 0.95, 1.02);
@@ -628,7 +692,6 @@ export class MagnetoVfxSystem {
       boulderGroup.add(lobe);
     }
 
-    // 12 randomly sized, twisted metal fragments embedded directly into the stone crust
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     for (let f = 0; f < 12; f++) {
       const yNorm = 1 - (f / 11) * 2;
@@ -657,17 +720,17 @@ export class MagnetoVfxSystem {
     boulderGroup.scale.setScalar(0.18);
     coreGroup.add(boulderGroup);
 
-    // Subtle soft purple magnetic aura around the meteor
     const aura = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.glowTex,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.68,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
-    aura.scale.setScalar(2.45);
+    aura.scale.setScalar(2.6);
     coreGroup.add(aura);
 
     const shards: Array<{ mesh: THREE.Object3D; startOffset: THREE.Vector3; orbitSpeed: number }> = [];
@@ -689,7 +752,6 @@ export class MagnetoVfxSystem {
       });
     }
 
-    // 6 subtle animated purple magnetic lightning bolts arcing smoothly across stone surface
     const bolts: Array<{
       line: THREE.Line;
       baseTheta: number;
@@ -709,11 +771,23 @@ export class MagnetoVfxSystem {
         baseTheta: (b / 6) * Math.PI * 2,
         basePhi: 0.55 + (b % 3) * 0.55,
         spanTheta: 1.05 + (b % 2) * 0.45,
-        spanPhi: ((b % 2 === 0 ? 1 : -1) * 0.65),
+        spanPhi: (b % 2 === 0 ? 1 : -1) * 0.65,
       });
     }
 
-    this.group.add(coreGroup);
+    const trail = new RobloxTrail({
+      maxPoints: 18,
+      width: 1.55,
+      colorStart: colors.bright,
+      colorEnd: colors.deep,
+      glow: 2.0,
+      opacity: 0.9,
+      lifetime: 0.36,
+      texture: 'lightning',
+    });
+    trail.reset(corePos);
+
+    this.group.add(coreGroup, trail.mesh);
 
     this.meteorState = {
       phase: 'gathering',
@@ -722,6 +796,8 @@ export class MagnetoVfxSystem {
       coreGroup,
       boulderGroup,
       aura,
+      trail,
+      sparkAccum: 0,
       shards,
       bolts,
       currentPos: corePos.clone(),
@@ -740,20 +816,24 @@ export class MagnetoVfxSystem {
       this.tornadoGroup.visible = false;
       this.tornadoBlend = 0;
       this.tornadoDamageTimer = 0;
+      this.tornadoVfxAccum = 0;
     }
   }
 
   private spawnImpactBurst(pos: THREE.Vector3, maxRadius: number, shardCount: number): void {
+    const colors = this.getThemeColors();
     const g = new THREE.Group();
     g.position.set(pos.x, Math.max(0.08, pos.y), pos.z);
 
     const ringMat = new THREE.MeshBasicMaterial({
-      color: this.theme === 'green' ? 0x3ef075 : 0xd478ff,
+      map: this.ringTex,
+      color: new THREE.Color(this.theme === 'green' ? 0x3ef075 : 0xd478ff).multiplyScalar(1.4),
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const ring = new THREE.Mesh(this.impactRingGeo, ringMat);
     g.add(ring);
@@ -785,6 +865,68 @@ export class MagnetoVfxSystem {
       duration: maxRadius > 3 ? 0.85 : 0.45,
       maxRadius,
     });
+
+    // Pro Roblox flared shock cones + starburst flash + electric magnetic sparks
+    const isHeavy = maxRadius > 3;
+    this._tmpPos.set(pos.x, Math.max(0.12, pos.y), pos.z);
+    this.impactPool.spawnShockRing(
+      this._tmpPos,
+      colors.primary,
+      isHeavy ? 0.8 : 0.35,
+      isHeavy ? maxRadius * 1.1 : maxRadius * 1.25,
+      isHeavy ? 1.85 : 0.9,
+      isHeavy ? 0.42 : 0.28,
+      2.0,
+    );
+    this.impactPool.spawnShockRing(
+      this._tmpPos,
+      colors.bright,
+      0.3,
+      maxRadius * 0.72,
+      isHeavy ? 2.4 : 1.15,
+      0.24,
+      2.2,
+    );
+    if (isHeavy) {
+      this._tmpEuler.set(0, Math.random() * Math.PI * 2, 0.14);
+      this.impactPool.spawnSlash(this._tmpPos, this._tmpEuler, colors.primary, 1.4, 5.2, 0.34, 7.5, 2.0);
+    }
+
+    this.particlePool.emit({
+      sprite: 'starburst',
+      pos: this._tmpPos,
+      colorStart: colors.bright,
+      colorEnd: colors.primary,
+      glow: 2.35,
+      sizeStart: isHeavy ? 3.2 : 1.15,
+      sizeEnd: 0.2,
+      life: isHeavy ? 0.3 : 0.2,
+    });
+
+    const sparkN = isHeavy ? 20 : 8;
+    for (let i = 0; i < sparkN; i++) {
+      const ang = (i / sparkN) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = (isHeavy ? 8.5 : 4.2) + Math.random() * (isHeavy ? 9.5 : 4.5);
+      this._tmpVel.set(
+        Math.cos(ang) * spd,
+        (isHeavy ? 3.5 : 1.6) + Math.random() * (isHeavy ? 7.5 : 3.2),
+        Math.sin(ang) * spd,
+      );
+      this.particlePool.emit({
+        sprite: i % 3 === 0 ? 'bolt' : 'spark',
+        pos: this._tmpPos,
+        vel: this._tmpVel,
+        accel: this._tmpA.set(0, -10, 0),
+        colorStart: colors.bright,
+        colorEnd: colors.deep,
+        glow: 2.1,
+        sizeStart: isHeavy ? 0.46 : 0.26,
+        sizeEnd: 0.04,
+        life: 0.28 + Math.random() * 0.24,
+        drag: 2.6,
+        velocityStretch: 0.08,
+      });
+    }
   }
 
   private randomizeLightning(line: THREE.Line, a: THREE.Vector3, b: THREE.Vector3, jitter: number): void {
@@ -822,6 +964,7 @@ export class MagnetoVfxSystem {
   ): void {
     const safeDt = Math.min(dt, 0.05);
     this.animTime += safeDt;
+    const colors = this.getThemeColors();
 
     // 1. Magnetic Shield around Magneto
     this.shieldBlend = THREE.MathUtils.damp(
@@ -848,6 +991,29 @@ export class MagnetoVfxSystem {
         );
         this.shieldNodes[i].rotation.y += safeDt * 4;
       }
+
+      this.shieldSparkAccum += safeDt;
+      if (this.shieldActive && this.shieldSparkAccum >= 0.09) {
+        this.shieldSparkAccum = 0;
+        const ang = Math.random() * Math.PI * 2;
+        this._tmpPos.set(
+          playerPos.x + Math.cos(ang) * 1.18,
+          playerPos.y + 0.55 + Math.random() * 1.05,
+          playerPos.z + Math.sin(ang) * 1.18,
+        );
+        this.particlePool.emit({
+          sprite: Math.random() > 0.4 ? 'bolt' : 'spark',
+          pos: this._tmpPos,
+          vel: this._tmpVel.set(Math.cos(ang) * 0.6, 0.8 + Math.random() * 0.8, Math.sin(ang) * 0.6),
+          colorStart: colors.bright,
+          colorEnd: colors.primary,
+          glow: 1.9,
+          sizeStart: 0.24,
+          sizeEnd: 0.04,
+          life: 0.24,
+          drag: 3.0,
+        });
+      }
     }
 
     // 2. Metal Projectiles
@@ -856,6 +1022,7 @@ export class MagnetoVfxSystem {
       p.age += safeDt;
       p.pos.addScaledVector(p.vel, safeDt);
       p.group.position.copy(p.pos);
+      p.trail.update(safeDt, true, p.pos);
       p.group.children[0].rotation.x += p.spin.x * safeDt;
       p.group.children[0].rotation.y += p.spin.y * safeDt;
       p.group.children[0].rotation.z += p.spin.z * safeDt;
@@ -863,6 +1030,25 @@ export class MagnetoVfxSystem {
       this._tmpA.set(-0.35, -0.1, -0.35);
       this._tmpB.set(0.35, 0.1, 0.35);
       this.randomizeLightning(p.arcLine, this._tmpA, this._tmpB, 0.38);
+
+      if (Math.random() < safeDt * 24) {
+        this.particlePool.emit({
+          sprite: 'spark',
+          pos: p.pos,
+          vel: this._tmpVel.set(
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+          ),
+          colorStart: colors.bright,
+          colorEnd: colors.primary,
+          glow: 1.8,
+          sizeStart: 0.22,
+          sizeEnd: 0.03,
+          life: 0.18,
+          drag: 3.5,
+        });
+      }
 
       let hitTargetId: string | null = null;
       for (const t of targets) {
@@ -892,18 +1078,20 @@ export class MagnetoVfxSystem {
     if (this.meteorState) {
       const ms = this.meteorState;
       ms.elapsed += safeDt;
+      ms.sparkAccum += safeDt;
       if (ms.phase === 'gathering') {
         const u = Math.min(1, ms.elapsed / ms.gatherDuration);
         const eased = 1 - Math.pow(1 - u, 2.2);
         const gatherCenter = this._tmpPos.set(playerPos.x, playerPos.y + 4.05, playerPos.z);
         ms.coreGroup.position.copy(gatherCenter);
+        ms.trail.update(safeDt, false, gatherCenter);
         const boulderScale = 0.22 + eased * 1.06;
         ms.boulderGroup.scale.setScalar(boulderScale);
         ms.boulderGroup.rotation.y += safeDt * 1.9;
         ms.boulderGroup.rotation.x += safeDt * 0.7;
 
         ms.aura.scale.setScalar(1.6 + eased * 1.2 + Math.sin(this.animTime * 9) * 0.12);
-        (ms.aura.material as THREE.SpriteMaterial).opacity = 0.42 + eased * 0.24;
+        (ms.aura.material as THREE.SpriteMaterial).opacity = 0.48 + eased * 0.26;
 
         for (const s of ms.shards) {
           const rotAng = this.animTime * s.orbitSpeed;
@@ -921,7 +1109,6 @@ export class MagnetoVfxSystem {
           s.mesh.scale.setScalar(1 - u * 0.38);
         }
 
-        // Subtle animated purple magnetic arcs crawling softly around the forming boulder
         const surfaceR = 1.15 * boulderScale;
         for (let bi = 0; bi < ms.bolts.length; bi++) {
           const bolt = ms.bolts[bi];
@@ -945,10 +1132,37 @@ export class MagnetoVfxSystem {
           posAttr.needsUpdate = true;
         }
 
+        if (ms.sparkAccum >= 0.045) {
+          ms.sparkAccum = 0;
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 2.6 - u * 1.4;
+          this._tmpA.set(
+            gatherCenter.x + Math.cos(ang) * rad,
+            gatherCenter.y - 2.4 * (1 - u) + (Math.random() - 0.5) * 1.2,
+            gatherCenter.z + Math.sin(ang) * rad,
+          );
+          this._tmpVel.subVectors(gatherCenter, this._tmpA).multiplyScalar(3.2);
+          this.particlePool.emit({
+            sprite: Math.random() > 0.5 ? 'bolt' : 'spark',
+            pos: this._tmpA,
+            vel: this._tmpVel,
+            colorStart: colors.bright,
+            colorEnd: colors.primary,
+            glow: 2.0,
+            sizeStart: 0.36,
+            sizeEnd: 0.06,
+            life: 0.32,
+            drag: 1.5,
+            velocityStretch: 0.06,
+          });
+        }
+
         if (u >= 1) {
           ms.phase = 'launching';
           ms.startPos.copy(gatherCenter);
           ms.currentPos.copy(gatherCenter);
+          ms.trail.reset(gatherCenter);
+          this.impactPool.spawnShockRing(gatherCenter, colors.primary, 0.7, 3.0, 1.2, 0.28, 2.0);
           callbacks.onMeteorLaunch?.();
         }
       } else {
@@ -960,7 +1174,6 @@ export class MagnetoVfxSystem {
         ms.boulderGroup.rotation.z += safeDt * 3.4;
         ms.aura.scale.setScalar(2.85 + Math.sin(this.animTime * 14) * 0.16);
 
-        // Subtle crackling surface lightning hugging the hurtling stone
         const surfaceR = 1.44;
         for (let bi = 0; bi < ms.bolts.length; bi++) {
           const bolt = ms.bolts[bi];
@@ -984,6 +1197,26 @@ export class MagnetoVfxSystem {
           posAttr.needsUpdate = true;
         }
 
+        if (ms.sparkAccum >= 0.025) {
+          ms.sparkAccum = 0;
+          this.particlePool.emit({
+            sprite: Math.random() > 0.4 ? 'bolt' : 'starburst',
+            pos: ms.currentPos,
+            vel: this._tmpVel.set(
+              (Math.random() - 0.5) * 4.5,
+              1.0 + Math.random() * 2.8,
+              (Math.random() - 0.5) * 4.5,
+            ),
+            colorStart: colors.bright,
+            colorEnd: colors.deep,
+            glow: 2.0,
+            sizeStart: 0.65,
+            sizeEnd: 0.1,
+            life: 0.28,
+            drag: 2.4,
+          });
+        }
+
         if (step >= dist || ms.currentPos.y <= 0.55) {
           const impact = this._tmpPos.copy(ms.targetPos);
           impact.y = Math.max(0.1, impact.y);
@@ -993,17 +1226,17 @@ export class MagnetoVfxSystem {
         } else {
           ms.currentPos.addScaledVector(toTarget.normalize(), step);
           ms.coreGroup.position.copy(ms.currentPos);
+          ms.trail.update(safeDt, true, ms.currentPos);
         }
       }
     }
 
-    // 4. Metal Tornado (Smooth glowing purple energy funnel + swirling metal debris)
+    // 4. Metal Tornado
     if (this.tornadoActive) {
       this.tornadoBlend = THREE.MathUtils.damp(this.tornadoBlend, 1, 9.5, safeDt);
       this.tornadoGroup.position.copy(playerPos);
       this.tornadoGroup.scale.setScalar(0.35 + this.tornadoBlend * 0.65);
 
-      // Animate smooth purple funnel halo rings with subtle breathing & orbital tilt
       for (let ri = 0; ri < this.tornadoRings.length; ri++) {
         const ring = this.tornadoRings[ri];
         const breath = 1 + Math.sin(this.animTime * 3.4 - ri * 0.9) * 0.06;
@@ -1012,10 +1245,9 @@ export class MagnetoVfxSystem {
         ring.rotation.x = Math.sin(this.animTime * 2.1 + ri * 1.4) * 0.08;
         ring.rotation.z = Math.cos(this.animTime * 1.9 + ri * 1.1) * 0.08;
         const mat = ring.material as THREE.MeshBasicMaterial;
-        mat.opacity = (0.48 - ri * 0.05 + Math.sin(this.animTime * 5 + ri) * 0.07) * this.tornadoBlend;
+        mat.opacity = (0.52 - ri * 0.05 + Math.sin(this.animTime * 5 + ri) * 0.07) * this.tornadoBlend;
       }
 
-      // Animate 2 smooth continuous rising purple energy spiral ribbons
       for (let ri = 0; ri < this.tornadoRibbons.length; ri++) {
         const ribbon = this.tornadoRibbons[ri];
         const posAttr = ribbon.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -1031,7 +1263,6 @@ export class MagnetoVfxSystem {
         posAttr.needsUpdate = true;
       }
 
-      // Smooth debris orbiting & banking along tapered vortex
       for (const d of this.tornadoDebris) {
         d.angle += d.speed * safeDt;
         const bob = Math.sin(this.animTime * 3.2 + d.bobPhase) * 0.22;
@@ -1046,7 +1277,6 @@ export class MagnetoVfxSystem {
         d.mesh.rotation.z += d.selfSpin.z * safeDt;
       }
 
-      // Rising glowing purple magnetic motes circling upward smoothly
       for (let mi = 0; mi < this.tornadoMotes.length; mi++) {
         const m = this.tornadoMotes[mi];
         const cycle = (this.animTime * m.speed + mi * 0.0625) % 1;
@@ -1054,10 +1284,9 @@ export class MagnetoVfxSystem {
         const rad = 1.35 + cycle * 3.1 + m.radiusBias;
         m.sprite.position.set(Math.cos(ang) * rad, 0.2 + cycle * 4.1, Math.sin(ang) * rad);
         const fade = Math.sin(cycle * Math.PI);
-        (m.sprite.material as THREE.SpriteMaterial).opacity = 0.78 * fade * this.tornadoBlend;
+        (m.sprite.material as THREE.SpriteMaterial).opacity = 0.82 * fade * this.tornadoBlend;
       }
 
-      // Smooth phase-continuous spiraling purple lightning bolts (no harsh static jump)
       for (let b = 0; b < this.tornadoBolts.length; b++) {
         const line = this.tornadoBolts[b];
         const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -1067,18 +1296,46 @@ export class MagnetoVfxSystem {
           const u = s / (count - 1);
           const env = Math.sin(u * Math.PI);
           const ang = a0 + u * 1.45 + Math.sin(this.animTime * 11 + b * 1.7 + s * 1.9) * 0.16 * env;
-          const rad = (1.6 + u * 2.95) + Math.cos(this.animTime * 14 + s * 2.3 + b) * 0.24 * env;
+          const rad = 1.6 + u * 2.95 + Math.cos(this.animTime * 14 + s * 2.3 + b) * 0.24 * env;
           const y = 0.3 + u * 3.9 + Math.sin(this.animTime * 12 + s * 1.5 + b) * 0.14 * env;
           posAttr.setXYZ(s, Math.cos(ang) * rad, y, Math.sin(ang) * rad);
         }
         posAttr.needsUpdate = true;
       }
 
-      // Continuous pull & orbit damage
+      // Continuous Roblox magnetic vortex sparks & ground shock pulses
+      this.tornadoVfxAccum += safeDt;
+      if (this.tornadoVfxAccum >= 0.06) {
+        this.tornadoVfxAccum = 0;
+        const ang = Math.random() * Math.PI * 2;
+        const h = Math.random() * 3.4;
+        const rad = 1.4 + (h / 3.4) * 2.8;
+        this._tmpPos.set(
+          playerPos.x + Math.cos(ang) * rad,
+          playerPos.y + 0.35 + h,
+          playerPos.z + Math.sin(ang) * rad,
+        );
+        this.particlePool.emit({
+          sprite: Math.random() > 0.35 ? 'bolt' : 'spark',
+          pos: this._tmpPos,
+          vel: this._tmpVel.set(-Math.sin(ang) * 5.5, 2.8, Math.cos(ang) * 5.5),
+          colorStart: colors.bright,
+          colorEnd: colors.primary,
+          glow: 1.95,
+          sizeStart: 0.34,
+          sizeEnd: 0.05,
+          life: 0.34,
+          drag: 1.8,
+          velocityStretch: 0.08,
+        });
+      }
+
       this.tornadoDamageTimer += safeDt;
       const shouldTickDamage = this.tornadoDamageTimer >= 0.6;
       if (shouldTickDamage) {
         this.tornadoDamageTimer -= 0.6;
+        this._tmpPos.set(playerPos.x, playerPos.y + 0.12, playerPos.z);
+        this.impactPool.spawnShockRing(this._tmpPos, colors.primary, 1.4, 5.2, 0.9, 0.36, 1.75);
       }
 
       this._activeIds.clear();
@@ -1156,13 +1413,17 @@ export class MagnetoVfxSystem {
         this.bursts.splice(i, 1);
       }
     }
+
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
   }
 
   private disposeProjectile(p: MetalProjectile): void {
-    this.group.remove(p.group);
+    this.group.remove(p.group, p.trail.mesh);
     p.arcLine.geometry.dispose();
     const glow = p.group.children[1] as THREE.Sprite | undefined;
     if (glow) (glow.material as THREE.Material).dispose();
+    p.trail.dispose();
   }
 
   private disposeBurst(b: ImpactBurst): void {
@@ -1173,9 +1434,10 @@ export class MagnetoVfxSystem {
   private disposeMeteor(): void {
     const ms = this.meteorState;
     if (!ms) return;
-    this.group.remove(ms.coreGroup);
+    this.group.remove(ms.coreGroup, ms.trail.mesh);
     (ms.aura.material as THREE.Material).dispose();
     for (const b of ms.bolts) b.line.geometry.dispose();
+    ms.trail.dispose();
     this.meteorState = null;
   }
 
@@ -1197,10 +1459,14 @@ export class MagnetoVfxSystem {
     this.projectiles.length = 0;
     for (const b of this.bursts) this.disposeBurst(b);
     this.bursts.length = 0;
+    this.particlePool.clear();
+    this.impactPool.clear();
   }
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.impactRingGeo.dispose();
     this.meteorCoreGeo.dispose();
     this.meteorLobeGeo.dispose();

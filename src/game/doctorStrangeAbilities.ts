@@ -3,79 +3,20 @@ import { CharacterAnimator } from './characterAnimator';
 import { CharacterAppearance } from './characterConfig';
 import { createR16Character, R16Rig } from './r16Character';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+  getPixelBeamScrollTexture,
+  getPixelMandalaTexture,
+} from './robloxVfxCore';
 
-let cachedMandalaTex: THREE.CanvasTexture | null = null;
 let cachedSparkTex: THREE.CanvasTexture | null = null;
 let cachedBlueRingTex: THREE.CanvasTexture | null = null;
 
 function createMandalaTexture(): THREE.CanvasTexture {
-  if (cachedMandalaTex) return cachedMandalaTex;
-
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-
-  ctx.clearRect(0, 0, size, size);
-
-  // Warm orange radial glow backdrop
-  const glow = ctx.createRadialGradient(half, half, 12, half, half, half);
-  glow.addColorStop(0.0, 'rgba(255, 224, 130, 0.42)');
-  glow.addColorStop(0.55, 'rgba(255, 138, 28, 0.28)');
-  glow.addColorStop(0.9, 'rgba(255, 102, 12, 0.1)');
-  glow.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.strokeStyle = 'rgba(255, 218, 114, 0.98)';
-  ctx.lineWidth = 4.5;
-  ctx.beginPath();
-  ctx.arc(half, half, half * 0.9, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 146, 36, 0.95)';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.arc(half, half, half * 0.78, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Concentric rotated eldritch squares
-  ctx.save();
-  ctx.translate(half, half);
-  for (let s = 0; s < 2; s++) {
-    ctx.rotate(Math.PI * 0.25);
-    ctx.strokeStyle = s === 0 ? 'rgba(255, 236, 168, 0.95)' : 'rgba(255, 152, 42, 0.92)';
-    ctx.lineWidth = 2.8;
-    const side = half * 1.1;
-    ctx.strokeRect(-side * 0.5, -side * 0.5, side, side);
-  }
-  ctx.restore();
-
-  // Outer ring runes/ticks
-  ctx.strokeStyle = 'rgba(255, 240, 192, 0.96)';
-  ctx.lineWidth = 2.6;
-  for (let i = 0; i < 16; i++) {
-    const a = (i * Math.PI * 2) / 16;
-    const r0 = half * 0.79;
-    const r1 = half * 0.89;
-    ctx.beginPath();
-    ctx.moveTo(half + Math.cos(a) * r0, half + Math.sin(a) * r0);
-    ctx.lineTo(half + Math.cos(a) * r1, half + Math.sin(a) * r1);
-    ctx.stroke();
-  }
-
-  // Inner circle
-  ctx.beginPath();
-  ctx.arc(half, half, half * 0.36, 0, Math.PI * 2);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  cachedMandalaTex = tex;
-  return tex;
+  return getPixelMandalaTexture();
 }
 
 function createSparkTexture(): THREE.CanvasTexture {
@@ -155,7 +96,7 @@ interface CloneEntity {
   animator: CharacterAnimator;
   startPos: THREE.Vector3;
   pos: THREE.Vector3;
-  chainMesh: THREE.Mesh;
+  whipBeam: RobloxBeam;
   chainGlow: THREE.Sprite;
 }
 
@@ -165,6 +106,7 @@ interface EldritchDiscProjectile {
   innerDisc: THREE.Mesh;
   rim: THREE.Mesh;
   halo: THREE.Sprite;
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
@@ -211,6 +153,9 @@ export class DoctorStrangeVfxSystem {
   private readonly mandalaTex: THREE.CanvasTexture;
   private readonly sparkTex: THREE.CanvasTexture;
   private readonly blueRingTex: THREE.CanvasTexture;
+
+  private readonly particlePool: RobloxParticlePool;
+  private readonly impactPool: RobloxImpactMeshPool;
 
   // Enlarged Mystic Mandala Shield + timed summoning sparks
   private readonly shieldGroup = new THREE.Group();
@@ -289,13 +234,21 @@ export class DoctorStrangeVfxSystem {
   private readonly _tmpHandPos = new THREE.Vector3();
   private readonly _tmpChestPos = new THREE.Vector3();
   private readonly _tmpMergeTarget = new THREE.Vector3();
-  private readonly _tmpMid = new THREE.Vector3();
+  private readonly _tmpCtrl0 = new THREE.Vector3();
+  private readonly _tmpCtrl1 = new THREE.Vector3();
+  private readonly _tmpSpawnPos = new THREE.Vector3();
+  private readonly _tmpSpawnVel = new THREE.Vector3();
+  private readonly _tmpEuler = new THREE.Euler();
   private animTime = 0;
 
   constructor(private readonly appearance: CharacterAppearance) {
     this.mandalaTex = createMandalaTexture();
     this.sparkTex = createSparkTexture();
     this.blueRingTex = createBlueRuneRingTexture();
+
+    this.particlePool = new RobloxParticlePool(240, THREE.AdditiveBlending, 5);
+    this.impactPool = new RobloxImpactMeshPool(12, 12);
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
 
     this.discOuterGeo.rotateX(-Math.PI * 0.5);
     this.discInnerGeo.rotateX(-Math.PI * 0.5);
@@ -306,10 +259,12 @@ export class DoctorStrangeVfxSystem {
     const shieldGeo = new THREE.CircleGeometry(1.62, 48);
     const shieldMatFront = new THREE.MeshBasicMaterial({
       map: this.mandalaTex,
+      color: new THREE.Color('#FFD27A').multiplyScalar(1.55),
       transparent: true,
       opacity: 0.94,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     this.shieldDiscFront = new THREE.Mesh(shieldGeo, shieldMatFront);
@@ -322,10 +277,11 @@ export class DoctorStrangeVfxSystem {
     this.shieldRimTorus = new THREE.Mesh(
       new THREE.TorusGeometry(1.56, 0.036, 10, 48),
       new THREE.MeshBasicMaterial({
-        color: 0xffb338,
+        color: new THREE.Color(0xffb338).multiplyScalar(1.75),
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -499,9 +455,6 @@ export class DoctorStrangeVfxSystem {
     if (this.clonesState) return false;
 
     const clones: CloneEntity[] = [];
-    const chainGeo = new THREE.CylinderGeometry(0.042, 0.042, 1, 8);
-    chainGeo.rotateX(Math.PI * 0.5);
-
     const count = 4;
     for (let i = 0; i < count; i++) {
       const baseAngle = (i * Math.PI * 2) / count + (Math.random() - 0.5) * 0.65;
@@ -527,35 +480,50 @@ export class DoctorStrangeVfxSystem {
       );
       animator.triggerCast('strange-clones-cast', 4.0);
 
-      const chainMat = new THREE.MeshBasicMaterial({
-        color: 0xffb23a,
-        transparent: true,
-        opacity: 0.94,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+      const whipBeam = new RobloxBeam({
+        texture: 'lightning',
+        color0: '#FFF0AC',
+        color1: '#FF8A18',
+        width0: 0.16,
+        width1: 0.22,
+        glow: 2.25,
+        opacity: 0.96,
+        segments: 14,
+        textureSpeed: 6.0,
+        textureRepeat: 2.6,
       });
-      const chainMesh = new THREE.Mesh(chainGeo, chainMat);
-      this.group.add(chainMesh);
+      this.group.add(whipBeam.mesh);
 
       const chainGlow = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.sparkTex,
-          color: 0xffd268,
+          color: new THREE.Color(0xffd268).multiplyScalar(1.85),
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.92,
           blending: THREE.AdditiveBlending,
+          toneMapped: false,
           depthWrite: false,
         }),
       );
-      chainGlow.scale.setScalar(0.65);
+      chainGlow.scale.setScalar(0.68);
       this.group.add(chainGlow);
+
+      this.impactPool.spawnShockRing(
+        this._tmpSpawnPos.set(pos.x, pos.y + 0.1, pos.z),
+        '#FFAA28',
+        0.2,
+        1.4,
+        0.75,
+        0.28,
+        1.9,
+      );
 
       clones.push({
         rig,
         animator,
         startPos: pos.clone(),
         pos,
-        chainMesh,
+        whipBeam,
         chainGlow,
       });
     }
@@ -567,11 +535,12 @@ export class DoctorStrangeVfxSystem {
       targetRuneGeo,
       new THREE.MeshBasicMaterial({
         map: this.mandalaTex,
-        color: 0xffc64a,
+        color: new THREE.Color(0xffc64a).multiplyScalar(1.75),
         transparent: true,
         opacity: 0.94,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -582,11 +551,12 @@ export class DoctorStrangeVfxSystem {
       new THREE.CircleGeometry(1.55, 36).rotateX(-Math.PI * 0.5),
       new THREE.MeshBasicMaterial({
         map: this.mandalaTex,
-        color: 0xff9d2e,
+        color: new THREE.Color(0xff9d2e).multiplyScalar(1.6),
         transparent: true,
-        opacity: 0.76,
+        opacity: 0.78,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -642,14 +612,17 @@ export class DoctorStrangeVfxSystem {
     );
     darkRing.position.y = 0.04;
 
+    const beamTex = getPixelBeamScrollTexture();
     const columnOuter = new THREE.Mesh(
       new THREE.CylinderGeometry(1.18, 1.32, 7.6, 24, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0x4b7cff,
+        map: beamTex,
+        color: new THREE.Color(0x4b7cff).multiplyScalar(1.45),
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.34,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -658,11 +631,13 @@ export class DoctorStrangeVfxSystem {
     const columnInner = new THREE.Mesh(
       new THREE.CylinderGeometry(0.54, 0.72, 7.6, 20, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0x9cebff,
+        map: beamTex,
+        color: new THREE.Color(0x9cebff).multiplyScalar(1.7),
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.46,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -671,11 +646,12 @@ export class DoctorStrangeVfxSystem {
     const slamPulse = new THREE.Mesh(
       new THREE.CylinderGeometry(0.95, 1.25, 4.4, 20, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xc2f6ff,
+        color: new THREE.Color(0xc2f6ff).multiplyScalar(1.85),
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -713,18 +689,61 @@ export class DoctorStrangeVfxSystem {
       0.34 + slamFlare * 0.46;
     (node.slamPulse.material as THREE.MeshBasicMaterial).opacity = slamFlare * 0.75;
     node.slamPulse.scale.set(1 + slamFlare * 0.45, 1, 1 + slamFlare * 0.45);
+    if (Math.random() < 0.35) {
+      const a = Math.random() * Math.PI * 2;
+      this._tmpSpawnPos.set(x + Math.cos(a) * 1.15, 0.2 + Math.random() * 1.6, z + Math.sin(a) * 1.15);
+      this._tmpSpawnVel.set(0, 2.4 + Math.random() * 2.2, 0);
+      this.particlePool.emit({
+        sprite: Math.random() > 0.5 ? 'rune' : 'spark',
+        pos: this._tmpSpawnPos,
+        vel: this._tmpSpawnVel,
+        colorStart: '#96EAFF',
+        colorEnd: '#1E5EFF',
+        glow: 1.9,
+        sizeStart: 0.34,
+        sizeEnd: 0.08,
+        life: 0.45,
+      });
+    }
   }
 
   public triggerPurgatoryGroundSlam(pos: THREE.Vector3): void {
+    this.impactPool.spawnShockRing(
+      this._tmpSpawnPos.set(pos.x, 0.1, pos.z),
+      '#64DCFF',
+      0.55,
+      4.4,
+      1.35,
+      0.42,
+      2.1,
+    );
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      this._tmpSpawnVel.set(Math.cos(a) * 5.2, 1.4 + Math.random() * 2.6, Math.sin(a) * 5.2);
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'rune' : 'spark',
+        pos: this._tmpSpawnPos.set(pos.x, 0.25, pos.z),
+        vel: this._tmpSpawnVel,
+        colorStart: '#C8F6FF',
+        colorEnd: '#1A56DB',
+        glow: 2.1,
+        sizeStart: 0.36,
+        sizeEnd: 0.08,
+        life: 0.38,
+        velocityStretch: 0.1,
+      });
+    }
+
     const ring = new THREE.Mesh(
       new THREE.CircleGeometry(1.0, 32).rotateX(-Math.PI * 0.5),
       new THREE.MeshBasicMaterial({
         map: this.blueRingTex,
-        color: 0x8be9ff,
+        color: new THREE.Color(0x8be9ff).multiplyScalar(1.65),
         transparent: true,
         opacity: 0.95,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
         depthWrite: false,
       }),
     );
@@ -756,42 +775,46 @@ export class DoctorStrangeVfxSystem {
 
     const outerMat = new THREE.MeshBasicMaterial({
       map: this.mandalaTex,
-      color: 0xffc662,
+      color: new THREE.Color(0xffc662).multiplyScalar(1.75),
       transparent: true,
       opacity: 0.96,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     const outerDisc = new THREE.Mesh(this.discOuterGeo, outerMat);
 
     const innerMat = new THREE.MeshBasicMaterial({
       map: this.mandalaTex,
-      color: 0xffe49a,
+      color: new THREE.Color(0xffe49a).multiplyScalar(1.85),
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     const innerDisc = new THREE.Mesh(this.discInnerGeo, innerMat);
     innerDisc.position.y = 0.015;
 
     const rimMat = new THREE.MeshBasicMaterial({
-      color: 0xff9426,
+      color: new THREE.Color(0xff9426).multiplyScalar(1.75),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     const rim = new THREE.Mesh(this.discRimGeo, rimMat);
 
     const haloMat = new THREE.SpriteMaterial({
       map: this.sparkTex,
-      color: 0xffb242,
+      color: new THREE.Color(0xffb242).multiplyScalar(1.75),
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
       depthWrite: false,
     });
     const halo = new THREE.Sprite(haloMat);
@@ -800,6 +823,19 @@ export class DoctorStrangeVfxSystem {
     // Keep disc group strictly horizontal (no pitch/roll lookAt tilt)
     grp.add(outerDisc, innerDisc, rim, halo);
     this.group.add(grp);
+
+    const trail = new RobloxTrail({
+      maxPoints: 18,
+      width: 0.54,
+      colorStart: '#FFE084',
+      colorEnd: '#FF7014',
+      glow: 1.95,
+      opacity: 0.9,
+      lifetime: 0.22,
+      texture: 'energy',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
 
     const dir = this._tmpDir.copy(targetPoint).sub(origin);
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
@@ -811,6 +847,7 @@ export class DoctorStrangeVfxSystem {
       innerDisc,
       rim,
       halo,
+      trail,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(34),
       age: 0,
@@ -821,33 +858,26 @@ export class DoctorStrangeVfxSystem {
   }
 
   private spawnDiscSparkBurst(pos: THREE.Vector3, count = 12, speed = 4.2): void {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.sparkTex,
-        color: i % 2 === 0 ? 0xffdc7c : 0xff8c20,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.position.copy(pos);
-      const startScale = 0.24 + Math.random() * 0.22;
-      sprite.scale.setScalar(startScale);
-      this.group.add(sprite);
+    this._tmpEuler.set(0, Math.random() * Math.PI * 2, 0);
+    this.impactPool.spawnSlash(pos, this._tmpEuler, '#FFB844', 0.55, 1.85, 0.22, 13, 2.1);
+    this.impactPool.spawnShockRing(pos, '#FF8C1C', 0.3, 1.65, 0.6, 0.26, 1.95);
 
+    for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
       const spd = speed * (0.55 + Math.random() * 0.7);
-      this.discSparks.push({
-        sprite,
-        vel: new THREE.Vector3(
-          Math.cos(a) * spd,
-          0.6 + Math.random() * 2.2,
-          Math.sin(a) * spd,
-        ),
-        age: 0,
-        life: 0.34 + Math.random() * 0.16,
-        startScale,
+      this._tmpSpawnVel.set(Math.cos(a) * spd, 0.6 + Math.random() * 2.4, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i % 4 === 0 ? 'rune' : 'spark',
+        pos,
+        vel: this._tmpSpawnVel,
+        colorStart: '#FFE496',
+        colorEnd: '#FF7614',
+        glow: 2.1,
+        sizeStart: i % 4 === 0 ? 0.42 : 0.24,
+        sizeEnd: 0.05,
+        life: 0.28 + Math.random() * 0.14,
+        accel: new THREE.Vector3(0, -6.0, 0),
+        velocityStretch: i % 4 === 0 ? 0 : 0.12,
       });
     }
   }
@@ -1000,6 +1030,8 @@ export class DoctorStrangeVfxSystem {
   ): void {
     const safeDt = Math.min(dt, 0.05);
     this.animTime += safeDt;
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
 
     // 1. Enlarged Mystic Mandala Shield with timed hand-conjuring sparks
     if (this.shieldActive) {
@@ -1103,18 +1135,37 @@ export class DoctorStrangeVfxSystem {
           });
           c.rig.root.updateMatrixWorld(true);
 
-          // Emerge spark beam directly from each clone's raised right hand
+          // Emerge crackling golden RobloxBeam whip directly from each clone's raised right hand
           c.rig.rightHand.getWorldPosition(this._tmpHandPos);
-          this._tmpMid.lerpVectors(this._tmpHandPos, chestPos, 0.5);
-          const len = this._tmpHandPos.distanceTo(chestPos);
-          c.chainMesh.position.copy(this._tmpMid);
-          c.chainMesh.lookAt(chestPos);
-          c.chainMesh.scale.set(1, 1, Math.max(0.1, len));
+          const sway = Math.sin(this.animTime * 9.5 + i * 1.8) * 0.35;
+          this._tmpCtrl0.lerpVectors(this._tmpHandPos, chestPos, 0.33);
+          this._tmpCtrl0.y += 0.24 + Math.cos(this.animTime * 8 + i) * 0.16;
+          this._tmpCtrl1.lerpVectors(this._tmpHandPos, chestPos, 0.67);
+          this._tmpCtrl1.x += sway;
+          c.whipBeam.updatePoints(this._tmpHandPos, chestPos, safeDt, this._tmpCtrl0, this._tmpCtrl1, 0.14);
           c.chainGlow.position.lerpVectors(
             this._tmpHandPos,
             chestPos,
             (this.animTime * 2.4 + i * 0.25) % 1,
           );
+          if (Math.random() < 0.28) {
+            this.particlePool.emit({
+              sprite: 'spark',
+              pos: chestPos,
+              vel: this._tmpSpawnVel.set(
+                (Math.random() - 0.5) * 2.4,
+                (Math.random() - 0.5) * 2.2,
+                (Math.random() - 0.5) * 2.4,
+              ),
+              colorStart: '#FFE690',
+              colorEnd: '#FF7C14',
+              glow: 2.0,
+              sizeStart: 0.22,
+              sizeEnd: 0.04,
+              life: 0.24,
+              velocityStretch: 0.1,
+            });
+          }
         }
 
         if (cs.elapsed >= cs.bindDuration) {
@@ -1124,7 +1175,7 @@ export class DoctorStrangeVfxSystem {
           cs.targetRuneRing.visible = false;
           cs.targetGroundRune.visible = false;
           for (const c of cs.clones) {
-            c.chainMesh.visible = false;
+            c.whipBeam.mesh.visible = false;
             c.chainGlow.visible = false;
           }
         }
@@ -1144,9 +1195,9 @@ export class DoctorStrangeVfxSystem {
           (cs.targetGroundRune.material as THREE.Material).dispose();
           for (const c of cs.clones) {
             this.group.remove(c.rig.root);
-            this.group.remove(c.chainMesh);
+            this.group.remove(c.whipBeam.mesh);
             this.group.remove(c.chainGlow);
-            (c.chainMesh.material as THREE.Material).dispose();
+            c.whipBeam.dispose();
             (c.chainGlow.material as THREE.Material).dispose();
             c.rig.dispose();
           }
@@ -1179,36 +1230,32 @@ export class DoctorStrangeVfxSystem {
       disc.outerDisc.rotation.y += safeDt * 13.5;
       disc.innerDisc.rotation.y -= safeDt * 17.5;
       disc.rim.rotation.z += safeDt * 11;
+      disc.trail.update(safeDt, true, disc.pos);
 
       disc.sparkAccum += safeDt;
-      if (disc.sparkAccum >= 0.028) {
-        disc.sparkAccum -= 0.028;
-        const sm = new THREE.SpriteMaterial({
-          map: this.sparkTex,
-          color: 0xffb338,
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const sp = new THREE.Sprite(sm);
-        sp.position.set(
+      if (disc.sparkAccum >= 0.024) {
+        disc.sparkAccum -= 0.024;
+        this._tmpSpawnPos.set(
           disc.pos.x + (Math.random() - 0.5) * 0.36,
           disc.pos.y + (Math.random() - 0.5) * 0.08,
           disc.pos.z + (Math.random() - 0.5) * 0.36,
         );
-        sp.scale.setScalar(0.24);
-        this.group.add(sp);
-        this.discSparks.push({
-          sprite: sp,
-          vel: new THREE.Vector3(
-            (Math.random() - 0.5) * 1.4,
-            0.35 + Math.random() * 0.7,
-            (Math.random() - 0.5) * 1.4,
-          ),
-          age: 0,
+        this._tmpSpawnVel.set(
+          (Math.random() - 0.5) * 1.4,
+          0.35 + Math.random() * 0.7,
+          (Math.random() - 0.5) * 1.4,
+        );
+        this.particlePool.emit({
+          sprite: 'spark',
+          pos: this._tmpSpawnPos,
+          vel: this._tmpSpawnVel,
+          colorStart: '#FFE28A',
+          colorEnd: '#FF7E16',
+          glow: 2.0,
+          sizeStart: 0.26,
+          sizeEnd: 0.05,
           life: 0.24,
-          startScale: 0.24,
+          velocityStretch: 0.1,
         });
       }
 
@@ -1225,17 +1272,19 @@ export class DoctorStrangeVfxSystem {
             disc.hitIds.add(trg.id);
             this._tmpDir.copy(disc.vel).setY(0).normalize();
             callbacks.onDiscHitTarget?.(trg.id, this._tmpDir);
-            this.spawnDiscSparkBurst(disc.pos, 14, 4.6);
+            this.spawnDiscSparkBurst(disc.pos, 16, 4.8);
             done = true;
             break;
           }
         }
       } else {
-        this.spawnDiscSparkBurst(disc.pos, 8, 3.0);
+        this.spawnDiscSparkBurst(disc.pos, 10, 3.2);
       }
 
       if (done) {
         this.group.remove(disc.group);
+        this.group.remove(disc.trail.mesh);
+        disc.trail.dispose();
         (disc.outerDisc.material as THREE.Material).dispose();
         (disc.innerDisc.material as THREE.Material).dispose();
         (disc.rim.material as THREE.Material).dispose();
@@ -1296,6 +1345,8 @@ export class DoctorStrangeVfxSystem {
     this.leftFlightDiscGroup.removeFromParent();
     this.rightFlightDiscGroup.removeFromParent();
     this.stopAstralExtractionSoul();
+    this.particlePool.clear();
+    this.impactPool.clear();
 
     for (const bf of this.shieldButterflies) {
       this.group.remove(bf.root);
@@ -1305,6 +1356,8 @@ export class DoctorStrangeVfxSystem {
 
     for (const disc of this.eldritchDiscs) {
       this.group.remove(disc.group);
+      this.group.remove(disc.trail.mesh);
+      disc.trail.dispose();
       (disc.outerDisc.material as THREE.Material).dispose();
       (disc.innerDisc.material as THREE.Material).dispose();
       (disc.rim.material as THREE.Material).dispose();
@@ -1318,7 +1371,7 @@ export class DoctorStrangeVfxSystem {
     }
     this.discSparks.length = 0;
 
-    for (const id of this.purgatoryNodes.keys()) {
+    for (const id of Array.from(this.purgatoryNodes.keys())) {
       this.removePurgatoryTarget(id);
     }
     for (const imp of this.purgatoryImpacts) {
@@ -1339,9 +1392,9 @@ export class DoctorStrangeVfxSystem {
       (this.clonesState.targetGroundRune.material as THREE.Material).dispose();
       for (const c of this.clonesState.clones) {
         this.group.remove(c.rig.root);
-        this.group.remove(c.chainMesh);
+        this.group.remove(c.whipBeam.mesh);
         this.group.remove(c.chainGlow);
-        (c.chainMesh.material as THREE.Material).dispose();
+        c.whipBeam.dispose();
         (c.chainGlow.material as THREE.Material).dispose();
         c.rig.dispose();
       }
@@ -1351,6 +1404,8 @@ export class DoctorStrangeVfxSystem {
 
   public dispose(): void {
     this.clearAll();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
     this.discOuterGeo.dispose();
     this.discInnerGeo.dispose();
     this.discRimGeo.dispose();

@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { CombatTargetProbe } from './scarletWitchAbilities';
+import {
+  RobloxBeam,
+  RobloxImpactMeshPool,
+  RobloxParticlePool,
+  RobloxTrail,
+} from './robloxVfxCore';
 
 const softPsychicTexCache = new Map<string, THREE.CanvasTexture>();
 let cachedWhiteBurstTex: THREE.CanvasTexture | null = null;
@@ -42,7 +48,6 @@ function createWhiteCartoonExplosionTex(): THREE.CanvasTexture {
   const cx = size * 0.5;
   const cy = size * 0.5;
 
-  // Soft white outer halo
   const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 56);
   bg.addColorStop(0, 'rgba(255,255,255,0.95)');
   bg.addColorStop(0.55, 'rgba(220,245,255,0.45)');
@@ -50,7 +55,6 @@ function createWhiteCartoonExplosionTex(): THREE.CanvasTexture {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, size, size);
 
-  // Jagged spiky comic starburst silhouette
   const spikes = 12;
   ctx.beginPath();
   for (let i = 0; i < spikes * 2; i++) {
@@ -106,13 +110,14 @@ function createTelepathicWaveRingTex(): THREE.CanvasTexture {
 
 interface MentalWindBolt {
   sprite: THREE.Sprite;
-  trail: THREE.Sprite[];
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   targetPos: THREE.Vector3;
   targetId: string | null;
   age: number;
   maxAge: number;
+  emitAccum: number;
   onArrive: () => void;
 }
 
@@ -125,18 +130,13 @@ interface HeadStarburst {
 interface DiamondProjectile {
   mesh: THREE.Mesh;
   halo: THREE.Sprite;
+  trail: RobloxTrail;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
   maxAge: number;
+  emitAccum: number;
   hitIds: Set<string>;
-}
-
-interface CrystalShardParticle {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
-  age: number;
-  life: number;
 }
 
 interface TelepathicWaveRing {
@@ -145,6 +145,7 @@ interface TelepathicWaveRing {
   vel: THREE.Vector3;
   age: number;
   life: number;
+  emitAccum: number;
 }
 
 /**
@@ -153,7 +154,7 @@ interface TelepathicWaveRing {
  */
 export class EmmaIdleForeheadRings {
   public readonly group = new THREE.Group();
-  private readonly ringGeo = new THREE.RingGeometry(0.78, 1.0, 28);
+  private readonly ringGeo = new THREE.RingGeometry(0.76, 1.0, 28);
   private readonly rings: Array<{
     mesh: THREE.Mesh;
     mat: THREE.MeshBasicMaterial;
@@ -170,12 +171,13 @@ export class EmmaIdleForeheadRings {
   constructor(ringCount = 4) {
     for (let i = 0; i < ringCount; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0xeef9ff : 0x9ee2ff,
+        color: new THREE.Color(i % 2 === 0 ? 0xeef9ff : 0x9ee2ff).multiplyScalar(1.65),
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       });
       const mesh = new THREE.Mesh(this.ringGeo, mat);
       mesh.visible = false;
@@ -229,7 +231,6 @@ export class EmmaIdleForeheadRings {
         continue;
       }
 
-      // Gently drift outward from forehead and expand cleanly
       r.mesh.position.copy(r.origin).addScaledVector(r.dir, t * 0.42);
       this._tmpQuat.setFromUnitVectors(this._zAxis, r.dir);
       r.mesh.quaternion.copy(this._tmpQuat);
@@ -238,7 +239,7 @@ export class EmmaIdleForeheadRings {
       r.mesh.scale.setScalar(radius);
 
       const envelope = Math.sin(t * Math.PI);
-      r.mat.opacity = envelope * (active ? 0.48 : 0.24);
+      r.mat.opacity = envelope * (active ? 0.56 : 0.28);
     }
   }
 
@@ -266,25 +267,32 @@ export class EmmaFrostVfxSystem {
   private readonly waveRingTex: THREE.CanvasTexture;
 
   private readonly diamondGeo = new THREE.OctahedronGeometry(0.18, 0);
-  private readonly shardGeo = new THREE.OctahedronGeometry(0.08, 0);
 
-  // Mind Control connecting psychic beam between Emma forehead & target head
+  private readonly particlePool = new RobloxParticlePool(180, THREE.AdditiveBlending, 5);
+  private readonly impactPool = new RobloxImpactMeshPool(10, 14);
+
+  // Mind Control connecting psychic RobloxBeams between Emma forehead & target head
   private readonly mcBeamGroup = new THREE.Group();
-  private readonly mcBeamCore: THREE.Mesh;
-  private readonly mcBeamOuter: THREE.Mesh;
+  private readonly mcBeamMain: RobloxBeam;
+  private readonly mcBeamPsi: RobloxBeam;
   private readonly mcOriginFlare: THREE.Sprite;
   private readonly mcTargetFlare: THREE.Sprite;
   private mcBeamActive = false;
+  private mcEmitAccum = 0;
   private time = 0;
 
   private readonly mentalBolts: MentalWindBolt[] = [];
   private readonly starbursts: HeadStarburst[] = [];
   private readonly diamondProjectiles: DiamondProjectile[] = [];
-  private readonly shardParticles: CrystalShardParticle[] = [];
   private readonly waveRings: TelepathicWaveRing[] = [];
 
   private readonly _tmpVec = new THREE.Vector3();
   private readonly _tmpDir = new THREE.Vector3();
+  private readonly _tmpCtrl0 = new THREE.Vector3();
+  private readonly _tmpCtrl1 = new THREE.Vector3();
+  private readonly _tmpSpawnPos = new THREE.Vector3();
+  private readonly _tmpSpawnVel = new THREE.Vector3();
+  private readonly _tmpEuler = new THREE.Euler();
 
   constructor() {
     this.psychicWispTex = createSoftPsychicTex(
@@ -294,58 +302,62 @@ export class EmmaFrostVfxSystem {
     this.whiteBurstTex = createWhiteCartoonExplosionTex();
     this.waveRingTex = createTelepathicWaveRingTex();
 
-    // Sleek Mind Control Beam along +Z from origin (0 -> 1)
-    const coreGeo = new THREE.CylinderGeometry(0.032, 0.032, 1, 10);
-    coreGeo.rotateX(Math.PI * 0.5);
-    coreGeo.translate(0, 0, 0.5);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.94,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.mcBeamCore = new THREE.Mesh(coreGeo, coreMat);
+    this.group.add(this.particlePool.mesh, this.impactPool.group);
 
-    const outerGeo = new THREE.CylinderGeometry(0.092, 0.092, 1, 12);
-    outerGeo.rotateX(Math.PI * 0.5);
-    outerGeo.translate(0, 0, 0.5);
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0x9ae4ff,
-      transparent: true,
-      opacity: 0.52,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    this.mcBeamMain = new RobloxBeam({
+      texture: 'energy',
+      color0: '#FFFFFF',
+      color1: '#9CE4FF',
+      width0: 0.085,
+      width1: 0.14,
+      glow: 2.25,
+      opacity: 0.95,
+      segments: 16,
+      textureSpeed: 4.8,
+      textureRepeat: 2.6,
     });
-    this.mcBeamOuter = new THREE.Mesh(outerGeo, outerMat);
+    this.mcBeamPsi = new RobloxBeam({
+      texture: 'lightning',
+      color0: '#E6F8FF',
+      color1: '#6AD8FF',
+      width0: 0.16,
+      width1: 0.22,
+      glow: 1.85,
+      opacity: 0.72,
+      segments: 16,
+      textureSpeed: 6.4,
+      textureRepeat: 2.2,
+    });
 
     this.mcOriginFlare = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.psychicWispTex,
-        color: 0xe6f8ff,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.mcOriginFlare.scale.setScalar(0.42);
-
-    this.mcTargetFlare = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.psychicWispTex,
-        color: 0xbceeff,
+        color: new THREE.Color(0xe6f8ff).multiplyScalar(1.85),
         transparent: true,
         opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
-    this.mcTargetFlare.scale.setScalar(0.68);
+    this.mcOriginFlare.scale.setScalar(0.45);
+
+    this.mcTargetFlare = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.psychicWispTex,
+        color: new THREE.Color(0xbceeff).multiplyScalar(1.95),
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.mcTargetFlare.scale.setScalar(0.75);
 
     this.mcBeamGroup.add(
-      this.mcBeamCore,
-      this.mcBeamOuter,
+      this.mcBeamMain.mesh,
+      this.mcBeamPsi.mesh,
       this.mcOriginFlare,
       this.mcTargetFlare,
     );
@@ -360,25 +372,68 @@ export class EmmaFrostVfxSystem {
   ): void {
     this.mcBeamActive = active;
     this.mcBeamGroup.visible = active;
-    if (!active || !fromForeheadPos || !toTargetHeadPos) return;
+    if (!active || !fromForeheadPos || !toTargetHeadPos) {
+      this.mcEmitAccum = 0;
+      return;
+    }
 
-    this._tmpDir.subVectors(toTargetHeadPos, fromForeheadPos);
-    const len = Math.max(0.15, this._tmpDir.length());
     const pulse = 1 + Math.sin(this.time * 24) * 0.14;
-
     this.mcOriginFlare.position.copy(fromForeheadPos);
-    this.mcOriginFlare.scale.setScalar(0.42 * pulse);
+    this.mcOriginFlare.scale.setScalar(0.45 * pulse);
 
     this.mcTargetFlare.position.copy(toTargetHeadPos);
-    this.mcTargetFlare.scale.setScalar(0.72 * pulse);
+    this.mcTargetFlare.scale.setScalar(0.78 * pulse);
 
-    this.mcBeamCore.position.copy(fromForeheadPos);
-    this.mcBeamCore.lookAt(toTargetHeadPos);
-    this.mcBeamCore.scale.set(pulse, pulse, len);
+    // Subtle psychic wave arc between Emma's forehead and target head
+    this._tmpCtrl0.lerpVectors(fromForeheadPos, toTargetHeadPos, 0.33);
+    this._tmpCtrl0.y += 0.28 + Math.sin(this.time * 7) * 0.12;
+    this._tmpCtrl0.x += Math.cos(this.time * 5.2) * 0.14;
 
-    this.mcBeamOuter.position.copy(fromForeheadPos);
-    this.mcBeamOuter.lookAt(toTargetHeadPos);
-    this.mcBeamOuter.scale.set(pulse * 1.15, pulse * 1.15, len);
+    this._tmpCtrl1.lerpVectors(fromForeheadPos, toTargetHeadPos, 0.67);
+    this._tmpCtrl1.y += 0.22 + Math.cos(this.time * 6.5) * 0.12;
+    this._tmpCtrl1.z += Math.sin(this.time * 5.8) * 0.14;
+
+    this.mcBeamMain.updatePoints(
+      fromForeheadPos,
+      toTargetHeadPos,
+      0.016,
+      this._tmpCtrl0,
+      this._tmpCtrl1,
+      0.03,
+    );
+    this.mcBeamPsi.updatePoints(
+      fromForeheadPos,
+      toTargetHeadPos,
+      0.016,
+      this._tmpCtrl0,
+      this._tmpCtrl1,
+      0.09,
+    );
+
+    this.mcEmitAccum += 0.016 * 22;
+    while (this.mcEmitAccum >= 1) {
+      this.mcEmitAccum -= 1;
+      const frac = Math.random();
+      this._tmpSpawnPos.lerpVectors(fromForeheadPos, toTargetHeadPos, frac);
+      this._tmpSpawnPos.y += Math.sin(frac * Math.PI) * 0.25 + (Math.random() - 0.5) * 0.18;
+      this._tmpSpawnVel.set(
+        (Math.random() - 0.5) * 0.9,
+        0.5 + Math.random() * 0.8,
+        (Math.random() - 0.5) * 0.9,
+      );
+      this.particlePool.emit({
+        sprite: Math.random() > 0.4 ? 'diamond' : 'spark',
+        pos: this._tmpSpawnPos,
+        vel: this._tmpSpawnVel,
+        life: 0.32 + Math.random() * 0.16,
+        sizeStart: 0.2,
+        sizeEnd: 0.03,
+        colorStart: '#FFFFFF',
+        colorEnd: '#8BE2FF',
+        glow: 1.95,
+        opacityStart: 0.92,
+      });
+    }
   }
 
   public spawnMentalAttack(
@@ -389,33 +444,30 @@ export class EmmaFrostVfxSystem {
   ): void {
     const mat = new THREE.SpriteMaterial({
       map: this.psychicWispTex,
-      color: 0xffffff,
+      color: new THREE.Color(0xffffff).multiplyScalar(1.8),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.95,
+      toneMapped: false,
     });
     const sp = new THREE.Sprite(mat);
     sp.position.copy(foreheadPos);
-    sp.scale.set(0.75, 0.36, 1);
+    sp.scale.set(0.72, 0.38, 1);
     this.group.add(sp);
 
-    const trail: THREE.Sprite[] = [];
-    for (let i = 0; i < 5; i++) {
-      const tMat = new THREE.SpriteMaterial({
-        map: this.psychicWispTex,
-        color: 0xe6f8ff,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.7 - i * 0.11,
-      });
-      const tsp = new THREE.Sprite(tMat);
-      tsp.position.copy(foreheadPos);
-      tsp.scale.set(0.62 - i * 0.08, 0.28 - i * 0.03, 1);
-      this.group.add(tsp);
-      trail.push(tsp);
-    }
+    const trail = new RobloxTrail({
+      maxPoints: 16,
+      width: 0.34,
+      colorStart: '#FFFFFF',
+      colorEnd: '#8CE2FF',
+      glow: 2.05,
+      opacity: 0.9,
+      lifetime: 0.22,
+      texture: 'energy',
+    });
+    trail.reset(foreheadPos);
+    this.group.add(trail.mesh);
 
     const dir = this._tmpDir.copy(targetHeadPos).sub(foreheadPos);
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
@@ -430,6 +482,7 @@ export class EmmaFrostVfxSystem {
       targetId,
       age: 0,
       maxAge: 0.65,
+      emitAccum: 0,
       onArrive,
     });
   }
@@ -441,6 +494,7 @@ export class EmmaFrostVfxSystem {
       depthWrite: false,
       blending: THREE.NormalBlending,
       opacity: 1,
+      toneMapped: false,
     });
     const sp = new THREE.Sprite(mat);
     sp.position.copy(headPos);
@@ -451,6 +505,25 @@ export class EmmaFrostVfxSystem {
       age: 0,
       life: 0.38,
     });
+
+    this.impactPool.spawnShockRing(headPos, '#BCEEFF', 0.35, 2.15, 0.85, 0.3, 2.05);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = 2.8 + Math.random() * 3.2;
+      this._tmpSpawnVel.set(Math.cos(a) * spd, (Math.random() - 0.3) * 2.4, Math.sin(a) * spd);
+      this.particlePool.emit({
+        sprite: i % 2 === 0 ? 'starburst' : 'diamond',
+        pos: headPos,
+        vel: this._tmpSpawnVel,
+        life: 0.28 + Math.random() * 0.14,
+        sizeStart: 0.32,
+        sizeEnd: 0.04,
+        colorStart: '#FFFFFF',
+        colorEnd: '#9AE4FF',
+        glow: 2.1,
+        velocityStretch: 0.05,
+      });
+    }
   }
 
   public spawnDiamondProjectile(
@@ -462,9 +535,9 @@ export class EmmaFrostVfxSystem {
       roughness: 0.06,
       metalness: 0.65,
       emissive: 0x8cd6ff,
-      emissiveIntensity: 0.45,
+      emissiveIntensity: 0.95,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
     });
     const mesh = new THREE.Mesh(this.diamondGeo, mat);
     mesh.position.copy(origin);
@@ -472,16 +545,30 @@ export class EmmaFrostVfxSystem {
 
     const haloMat = new THREE.SpriteMaterial({
       map: this.psychicWispTex,
-      color: 0xd9f4ff,
+      color: new THREE.Color(0xd9f4ff).multiplyScalar(1.85),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.65,
+      opacity: 0.75,
+      toneMapped: false,
     });
     const halo = new THREE.Sprite(haloMat);
-    halo.scale.setScalar(0.62);
+    halo.scale.setScalar(0.66);
     mesh.add(halo);
     this.group.add(mesh);
+
+    const trail = new RobloxTrail({
+      maxPoints: 18,
+      width: 0.32,
+      colorStart: '#FFFFFF',
+      colorEnd: '#7FD4FF',
+      glow: 1.95,
+      opacity: 0.88,
+      lifetime: 0.25,
+      texture: 'energy',
+    });
+    trail.reset(origin);
+    this.group.add(trail.mesh);
 
     const dir = this._tmpDir.copy(targetPoint).sub(origin);
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
@@ -490,38 +577,41 @@ export class EmmaFrostVfxSystem {
     this.diamondProjectiles.push({
       mesh,
       halo,
+      trail,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(28),
       age: 0,
       maxAge: 1.6,
+      emitAccum: 0,
       hitIds: new Set(),
     });
   }
 
   private spawnCrystalBurst(pos: THREE.Vector3): void {
-    for (let i = 0; i < 8; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xdcf4ff,
-        roughness: 0.08,
-        metalness: 0.5,
-        emissive: 0x7fd4ff,
-        emissiveIntensity: 0.5,
-        transparent: true,
-        opacity: 0.9,
-      });
-      const mesh = new THREE.Mesh(this.shardGeo, mat);
-      mesh.position.copy(pos);
-      this.group.add(mesh);
-      const a = (i / 8) * Math.PI * 2;
-      this.shardParticles.push({
-        mesh,
-        vel: new THREE.Vector3(
-          Math.cos(a) * (3.2 + Math.random() * 2.2),
-          1.4 + Math.random() * 2.2,
-          Math.sin(a) * (3.2 + Math.random() * 2.2),
-        ),
-        age: 0,
-        life: 0.42,
+    this.impactPool.spawnShockRing(pos, '#AEE8FF', 0.35, 2.35, 0.95, 0.28, 2.0);
+    this._tmpEuler.set(Math.random() * 0.6, Math.random() * Math.PI, Math.random() * 0.6);
+    this.impactPool.spawnSlash(pos, this._tmpEuler, '#D9F4FF', 0.45, 1.5, 0.22, 11, 1.9);
+
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = 3.2 + Math.random() * 4.4;
+      this._tmpSpawnVel.set(
+        Math.cos(a) * spd,
+        1.6 + Math.random() * 3.4,
+        Math.sin(a) * spd,
+      );
+      this.particlePool.emit({
+        sprite: i % 3 === 0 ? 'diamond' : 'shard',
+        pos,
+        vel: this._tmpSpawnVel,
+        accel: this._tmpVec.set(0, -10.5, 0),
+        life: 0.36 + Math.random() * 0.16,
+        sizeStart: 0.28 + Math.random() * 0.12,
+        sizeEnd: 0.04,
+        colorStart: '#FFFFFF',
+        colorEnd: '#7FD4FF',
+        glow: 1.95,
+        rotSpeed: (Math.random() - 0.5) * 14,
       });
     }
   }
@@ -530,13 +620,17 @@ export class EmmaFrostVfxSystem {
     foreheadPos: THREE.Vector3,
     forwardDir: THREE.Vector3,
   ): void {
+    const dir = this._tmpDir.copy(forwardDir).normalize();
+    this.impactPool.spawnShockRing(foreheadPos, '#BCEEFF', 0.35, 2.8, 0.85, 0.42, 2.05, dir);
+
     const mat = new THREE.SpriteMaterial({
       map: this.waveRingTex,
-      color: 0xdff6ff,
+      color: new THREE.Color(0xdff6ff).multiplyScalar(1.75),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.92,
+      toneMapped: false,
     });
     const sp = new THREE.Sprite(mat);
     sp.position.copy(foreheadPos);
@@ -546,9 +640,10 @@ export class EmmaFrostVfxSystem {
     this.waveRings.push({
       sprite: sp,
       pos: foreheadPos.clone(),
-      vel: forwardDir.clone().normalize().multiplyScalar(9.8),
+      vel: dir.clone().multiplyScalar(9.8),
       age: 0,
       life: 0.78,
+      emitAccum: 0,
     });
   }
 
@@ -560,9 +655,11 @@ export class EmmaFrostVfxSystem {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
 
+    this.particlePool.update(safeDt);
+    this.impactPool.update(safeDt);
+
     if (this.mcBeamActive) {
-      (this.mcBeamOuter.material as THREE.MeshBasicMaterial).opacity =
-        0.44 + Math.sin(this.time * 18) * 0.12;
+      this.mcBeamMain.setOpacity(0.86 + Math.sin(this.time * 18) * 0.12);
     }
 
     // 1. Mental Attack wind bolts
@@ -573,26 +670,41 @@ export class EmmaFrostVfxSystem {
       this._tmpVec.copy(b.targetPos).sub(b.pos);
       const dist = this._tmpVec.length();
 
-      for (let t = b.trail.length - 1; t > 0; t--) {
-        b.trail[t].position.lerp(b.trail[t - 1].position, 0.65);
-      }
-      b.trail[0].position.copy(b.pos);
-
       if (dist <= stepDist + 0.28 || b.age >= b.maxAge) {
         b.onArrive();
         this.group.remove(b.sprite);
         (b.sprite.material as THREE.Material).dispose();
-        for (const tsp of b.trail) {
-          this.group.remove(tsp);
-          (tsp.material as THREE.Material).dispose();
-        }
+        this.group.remove(b.trail.mesh);
+        b.trail.dispose();
         this.mentalBolts.splice(i, 1);
       } else {
         this._tmpVec.normalize();
         b.pos.addScaledVector(this._tmpVec, stepDist);
         b.sprite.position.copy(b.pos);
         const wisp = 1 + Math.sin(this.time * 28 + i) * 0.14;
-        b.sprite.scale.set(0.75 * wisp, 0.36 * wisp, 1);
+        b.sprite.scale.set(0.72 * wisp, 0.36 * wisp, 1);
+        b.trail.update(safeDt, true, b.pos);
+
+        b.emitAccum += safeDt * 28;
+        while (b.emitAccum >= 1) {
+          b.emitAccum -= 1;
+          this._tmpSpawnVel.set(
+            (Math.random() - 0.5) * 1.4,
+            (Math.random() - 0.5) * 1.4,
+            (Math.random() - 0.5) * 1.4,
+          );
+          this.particlePool.emit({
+            sprite: 'spark',
+            pos: b.pos,
+            vel: this._tmpSpawnVel,
+            life: 0.22,
+            sizeStart: 0.2,
+            sizeEnd: 0.03,
+            colorStart: '#FFFFFF',
+            colorEnd: '#9AE4FF',
+            glow: 2.0,
+          });
+        }
       }
     }
 
@@ -624,6 +736,28 @@ export class EmmaFrostVfxSystem {
       dp.mesh.position.copy(dp.pos);
       dp.mesh.rotation.x += safeDt * 12;
       dp.mesh.rotation.y += safeDt * 15;
+      dp.trail.update(safeDt, true, dp.pos);
+
+      dp.emitAccum += safeDt * 24;
+      while (dp.emitAccum >= 1) {
+        dp.emitAccum -= 1;
+        this._tmpSpawnVel.set(
+          (Math.random() - 0.5) * 1.2,
+          (Math.random() - 0.5) * 1.2,
+          (Math.random() - 0.5) * 1.2,
+        );
+        this.particlePool.emit({
+          sprite: 'diamond',
+          pos: dp.pos,
+          vel: this._tmpSpawnVel,
+          life: 0.24,
+          sizeStart: 0.18,
+          sizeEnd: 0.02,
+          colorStart: '#FFFFFF',
+          colorEnd: '#8CD6FF',
+          glow: 1.9,
+        });
+      }
 
       let done = dp.age >= dp.maxAge || dp.pos.y <= 0.08;
       if (!done) {
@@ -651,30 +785,13 @@ export class EmmaFrostVfxSystem {
         this.group.remove(dp.mesh);
         (dp.mesh.material as THREE.Material).dispose();
         (dp.halo.material as THREE.Material).dispose();
+        this.group.remove(dp.trail.mesh);
+        dp.trail.dispose();
         this.diamondProjectiles.splice(i, 1);
       }
     }
 
-    // 4. Crystal impact shards
-    for (let i = this.shardParticles.length - 1; i >= 0; i--) {
-      const sp = this.shardParticles[i];
-      sp.age += safeDt;
-      sp.vel.y -= 11 * safeDt;
-      sp.mesh.position.addScaledVector(sp.vel, safeDt);
-      sp.mesh.rotation.x += safeDt * 9;
-      sp.mesh.rotation.z += safeDt * 7;
-      const t = sp.age / sp.life;
-      sp.mesh.scale.setScalar(1 - t * 0.75);
-      const mat = sp.mesh.material as THREE.MeshStandardMaterial;
-      mat.opacity = 0.9 * (1 - t);
-      if (sp.age >= sp.life) {
-        this.group.remove(sp.mesh);
-        mat.dispose();
-        this.shardParticles.splice(i, 1);
-      }
-    }
-
-    // 5. Forehead telepathic circular wave rings
+    // 4. Forehead telepathic circular wave rings
     for (let i = this.waveRings.length - 1; i >= 0; i--) {
       const wr = this.waveRings[i];
       wr.age += safeDt;
@@ -683,7 +800,32 @@ export class EmmaFrostVfxSystem {
       wr.sprite.position.copy(wr.pos);
       wr.sprite.scale.setScalar(THREE.MathUtils.lerp(0.45, 3.25, t));
       const mat = wr.sprite.material as THREE.SpriteMaterial;
-      mat.opacity = Math.sin(t * Math.PI) * 0.72;
+      mat.opacity = Math.sin(t * Math.PI) * 0.78;
+
+      wr.emitAccum += safeDt * 18;
+      while (wr.emitAccum >= 1) {
+        wr.emitAccum -= 1;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = THREE.MathUtils.lerp(0.25, 1.35, t);
+        this._tmpSpawnPos.set(
+          wr.pos.x + Math.cos(ang) * rad * 0.5,
+          wr.pos.y + Math.sin(ang) * rad * 0.5,
+          wr.pos.z,
+        );
+        this._tmpSpawnVel.set(0, 0.35, 0);
+        this.particlePool.emit({
+          sprite: Math.random() > 0.5 ? 'rune' : 'diamond',
+          pos: this._tmpSpawnPos,
+          vel: this._tmpSpawnVel,
+          life: 0.25,
+          sizeStart: 0.22,
+          sizeEnd: 0.04,
+          colorStart: '#FFFFFF',
+          colorEnd: '#9AE4FF',
+          glow: 1.8,
+        });
+      }
+
       if (wr.age >= wr.life) {
         this.group.remove(wr.sprite);
         mat.dispose();
@@ -694,13 +836,14 @@ export class EmmaFrostVfxSystem {
 
   public clearActiveEffects(): void {
     this.setMindControlBeam(false);
+    this.particlePool.clear();
+    this.impactPool.clear();
+
     for (const b of this.mentalBolts) {
       this.group.remove(b.sprite);
       (b.sprite.material as THREE.Material).dispose();
-      for (const tsp of b.trail) {
-        this.group.remove(tsp);
-        (tsp.material as THREE.Material).dispose();
-      }
+      this.group.remove(b.trail.mesh);
+      b.trail.dispose();
     }
     this.mentalBolts.length = 0;
 
@@ -714,14 +857,10 @@ export class EmmaFrostVfxSystem {
       this.group.remove(dp.mesh);
       (dp.mesh.material as THREE.Material).dispose();
       (dp.halo.material as THREE.Material).dispose();
+      this.group.remove(dp.trail.mesh);
+      dp.trail.dispose();
     }
     this.diamondProjectiles.length = 0;
-
-    for (const sp of this.shardParticles) {
-      this.group.remove(sp.mesh);
-      (sp.mesh.material as THREE.Material).dispose();
-    }
-    this.shardParticles.length = 0;
 
     for (const wr of this.waveRings) {
       this.group.remove(wr.sprite);
@@ -732,13 +871,12 @@ export class EmmaFrostVfxSystem {
 
   public dispose(): void {
     this.clearActiveEffects();
-    this.mcBeamCore.geometry.dispose();
-    (this.mcBeamCore.material as THREE.Material).dispose();
-    this.mcBeamOuter.geometry.dispose();
-    (this.mcBeamOuter.material as THREE.Material).dispose();
+    this.particlePool.dispose();
+    this.impactPool.dispose();
+    this.mcBeamMain.dispose();
+    this.mcBeamPsi.dispose();
     (this.mcOriginFlare.material as THREE.Material).dispose();
     (this.mcTargetFlare.material as THREE.Material).dispose();
     this.diamondGeo.dispose();
-    this.shardGeo.dispose();
   }
 }

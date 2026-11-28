@@ -952,6 +952,14 @@ export class PlayableAiEnemySystem {
     return Boolean(a && a.hp > 0);
   }
 
+  public resolveTargetPosition(targetId: string, out: THREE.Vector3): boolean {
+    if (this.npcsRemoved) return false;
+    const a = this.enemyById.get(targetId);
+    if (!a || a.hp <= 0 || !a.rig.root.visible) return false;
+    out.copy(a.position);
+    return true;
+  }
+
   public getTargetHeroId(targetId: string): PlayableAiHeroId | null {
     const a = this.enemyById.get(targetId);
     return a ? a.heroId : null;
@@ -2693,7 +2701,7 @@ export class PlayableAiEnemySystem {
         a.animator.setAstralLimp(a.externalLimp);
         a.animator.setAgathaDrainVictim(a.agathaDrainVictim);
         a.animator.setVampireVictim(a.externalVampireVictim);
-        if (a.syncActionKind === 'zombie-beam') {
+        if (a.syncActionKind === 'zombie-beam' && a.rig.root.visible && a.hp > 0) {
           const sinY = Math.sin(a.facingYaw);
           const cosY = Math.cos(a.facingYaw);
           this._tmpA.set(
@@ -2718,19 +2726,37 @@ export class PlayableAiEnemySystem {
         } else {
           a.beamLine.visible = false;
         }
-        if (a.syncActionKind === 'agatha-absorb') {
-          const absorbTarget =
+        if (a.syncActionKind === 'agatha-absorb' && a.rig.root.visible && a.hp > 0) {
+          let hasResolvedTarget = false;
+          if (
             a.syncTargetPlayerId &&
             this.playerPosResolver?.(a.syncTargetPlayerId, this._aimVec)
-              ? this._aimVec
-              : activeTargetPos;
-          a.agathaVfx?.updateAbsorbTendrils(
-            'ai-agatha-absorb',
-            safeDt,
-            a.position,
-            a.facingYaw,
-            absorbTarget,
-          );
+          ) {
+            hasResolvedTarget = true;
+          } else if (!this.multiplayerControlled) {
+            this._aimVec.copy(activeTargetPos);
+            hasResolvedTarget = true;
+          } else {
+            const sinY = Math.sin(a.facingYaw);
+            const cosY = Math.cos(a.facingYaw);
+            this._aimVec.set(
+              a.position.x - sinY * 6,
+              a.position.y + 1.1,
+              a.position.z - cosY * 6,
+            );
+            hasResolvedTarget = true;
+          }
+          if (hasResolvedTarget) {
+            a.agathaVfx?.updateAbsorbTendrils(
+              'ai-agatha-absorb',
+              safeDt,
+              a.position,
+              a.facingYaw,
+              this._aimVec,
+            );
+          }
+        } else if (a.syncActionKind === 'agatha-absorb') {
+          a.agathaVfx?.stopAbsorbTendrils('ai-agatha-absorb');
         }
         if (a.syncActionKind === 'zombie-stone' && a.stoneMeshes) {
           for (let si = 0; si < a.stoneMeshes.length; si++) {

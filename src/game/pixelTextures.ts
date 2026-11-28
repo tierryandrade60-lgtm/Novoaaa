@@ -81,36 +81,37 @@ export function createBaseplateTopTexture(
   maxAnisotropy: number,
   repeatCount = 108,
 ): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const res = 32;
+  const { canvas, ctx } = createPixelCanvas(res, res);
 
-  // Elegant dark-blue baseplate surface balanced with the stylized sky
+  // Crisp pixel-art dark-blue baseplate tile with subtle checkerboard depth & bevel
   ctx.fillStyle = '#182848';
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, res, res);
+  ctx.fillStyle = '#1C2F54';
+  ctx.fillRect(2, 2, res - 4, res - 4);
+  ctx.fillStyle = '#203660';
+  ctx.fillRect(4, 4, res - 8, 2);
+  ctx.fillRect(4, 4, 2, res - 8);
+  ctx.fillStyle = '#14223F';
+  ctx.fillRect(4, res - 6, res - 8, 2);
+  ctx.fillRect(res - 6, 4, 2, res - 8);
 
-  // Thin crisp white square grid lines (split evenly on borders for seamless tiling)
-  ctx.fillStyle = 'rgba(240, 246, 255, 0.44)';
-  ctx.fillRect(0, 0, size, 1.5);
-  ctx.fillRect(0, 0, 1.5, size);
-  ctx.fillRect(0, size - 1.5, size, 1.5);
-  ctx.fillRect(size - 1.5, 0, 1.5, size);
+  // Pixel grid border + bright corner stud ticks
+  ctx.fillStyle = 'rgba(225, 238, 255, 0.44)';
+  ctx.fillRect(0, 0, res, 1);
+  ctx.fillRect(0, 0, 1, res);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+  ctx.fillRect(0, 0, 3, 1);
+  ctx.fillRect(0, 0, 1, 3);
+  ctx.fillRect(res - 2, 0, 2, 1);
+  ctx.fillRect(0, res - 2, 1, 2);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeatCount, repeatCount);
-  if (maxAnisotropy > 0) {
-    tex.anisotropy = maxAnisotropy;
-  }
-  tex.needsUpdate = true;
-  return tex;
+  return finalizePixelTexture(canvas, {
+    repeatX: repeatCount,
+    repeatY: repeatCount,
+    mipmaps: true,
+    anisotropy: maxAnisotropy,
+  });
 }
 
 /**
@@ -176,26 +177,40 @@ let cachedSkyDomeTexture: THREE.CanvasTexture | null = null;
  */
 export function createSkyDomeTexture(): THREE.CanvasTexture {
   if (cachedSkyDomeTexture) return cachedSkyDomeTexture;
-  const width = 64;
-  const height = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, height);
-  grad.addColorStop(0.0, '#4982C6'); // Rich atmospheric zenith blue
-  grad.addColorStop(0.24, '#6CA4DF'); // Clear mid-sky Cartoon blue
-  grad.addColorStop(0.42, '#99C5EE'); // Soft luminous lower sky
-  grad.addColorStop(0.5, '#C0DBF4'); // Exact horizon mist matching Three.Fog
-  grad.addColorStop(0.56, '#B8D4EE'); // Horizon continuation
-  grad.addColorStop(0.75, '#769AC2'); // Gentle below-horizon fade
-  grad.addColorStop(1.0, '#2E466E'); // Nadir balance
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, height);
+  const width = 16;
+  const height = 64;
+  const { canvas, ctx } = createPixelCanvas(width, height);
+  const bands: Array<[number, string]> = [
+    [0.0, '#447CC2'],
+    [0.14, '#568FD2'],
+    [0.26, '#6CA4DF'],
+    [0.36, '#84B7EA'],
+    [0.44, '#9DC9F0'],
+    [0.5, '#C0DBF4'],
+    [0.58, '#B8D4EE'],
+    [0.72, '#769AC2'],
+    [0.86, '#486896'],
+    [1.0, '#2E466E'],
+  ];
+  for (let y = 0; y < height; y++) {
+    const t = y / (height - 1);
+    let col = bands[bands.length - 1][1];
+    for (let i = 0; i < bands.length - 1; i++) {
+      if (t >= bands[i][0] && t <= bands[i + 1][0]) {
+        const local = (t - bands[i][0]) / Math.max(0.001, bands[i + 1][0] - bands[i][0]);
+        col = local < 0.5 ? bands[i][1] : bands[i + 1][1];
+        break;
+      }
+    }
+    ctx.fillStyle = col;
+    ctx.fillRect(0, y, width, 1);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
@@ -206,32 +221,37 @@ export function createSkyDomeTexture(): THREE.CanvasTexture {
 let cachedSunGlowTexture: THREE.CanvasTexture | null = null;
 
 /**
- * Clean, softly blurred radial glowing sun sky texture with warm pale-gold falloff.
+ * Crisp pixel-art stylized sun disc with stepped concentric warm-gold pixel halo.
  */
 export function createSunGlowTexture(): THREE.CanvasTexture {
   if (cachedSunGlowTexture) return cachedSunGlowTexture;
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const res = 48;
+  const scale = 4;
+  const size = res * scale;
+  const { canvas, ctx } = createPixelCanvas(size, size);
+  const c = (res - 1) * 0.5;
 
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0.0, 'rgba(255, 253, 240, 1.0)');
-  grad.addColorStop(0.15, 'rgba(255, 247, 214, 0.96)');
-  grad.addColorStop(0.24, 'rgba(255, 235, 174, 0.72)');
-  grad.addColorStop(0.42, 'rgba(255, 224, 152, 0.26)');
-  grad.addColorStop(0.7, 'rgba(255, 218, 146, 0.06)');
-  grad.addColorStop(1.0, 'rgba(255, 215, 140, 0.0)');
-
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      const d = Math.hypot(x - c, y - c) / (res * 0.48);
+      let rgba: string | null = null;
+      if (d < 0.16) rgba = 'rgba(255, 254, 244, 1.0)';
+      else if (d < 0.25) rgba = 'rgba(255, 246, 206, 0.96)';
+      else if (d < 0.36) rgba = 'rgba(255, 231, 162, 0.62)';
+      else if (d < 0.54) rgba = 'rgba(255, 218, 138, 0.24)';
+      else if (d < 0.78) rgba = 'rgba(255, 212, 130, 0.08)';
+      if (rgba) {
+        ctx.fillStyle = rgba;
+        ctx.fillRect(x * scale, y * scale, scale, scale);
+      }
+    }
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   cachedSunGlowTexture = tex;
   return tex;

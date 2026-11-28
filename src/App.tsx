@@ -2627,6 +2627,26 @@ export default function App() {
         onServerForcedDeath: () => {
           handleTriggerDeathRef.current();
         },
+        onServerForcedRespawn: () => {
+          if (
+            gamePhaseRef.current === 'dead' ||
+            gamePhaseRef.current === 'respawning' ||
+            inMatchGameplayRef.current
+          ) {
+            clearAllTimers();
+            resetAllStagePointersRef.current();
+            playerCombatHudRef.current?.reset();
+            setDeathPanelVisible(false);
+            setSpectatingPlayerName(null);
+            setHealEvent(null);
+            resetAbilityStates(true);
+            sprintEnabledRef.current = false;
+            setSprintEnabled(false);
+            engineRef.current?.setSprintEnabled(false);
+            setGamePhase('playing');
+            setRespawnKey((k) => k + 1);
+          }
+        },
         onSpectateTargetChange: (targetName) => {
           setSpectatingPlayerName(targetName);
         },
@@ -5110,10 +5130,14 @@ export default function App() {
     sprintEnabledRef.current = false;
     setSprintEnabled(false);
     engineRef.current?.setSprintEnabled(false);
+    const willPhoenixRevive =
+      engineRef.current?.willTriggerPhoenixRevive(true) ?? false;
+    if (mpRoomRef.current && engineRef.current) {
+      mpClientRef.current?.notifyRespawn(willPhoenixRevive);
+    }
     engineRef.current?.respawn();
     setRespawnKey((k) => k + 1);
     if (mpRoomRef.current && engineRef.current) {
-      mpClientRef.current?.notifyRespawn();
       const charId = selectedCharacterIdRef.current;
       const skinId = selectedSkinsByCharRef.current[charId] ?? null;
       mpClientRef.current?.sendPlayerState(

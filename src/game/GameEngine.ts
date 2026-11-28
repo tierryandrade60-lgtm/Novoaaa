@@ -462,6 +462,7 @@ export interface EngineCallbacks {
   onAutoQualityLevelChange?: (level: QualityLevel) => void;
   onSpectateTargetChange?: (targetName: string | null) => void;
   onServerForcedDeath?: () => void;
+  onServerForcedRespawn?: () => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -11807,6 +11808,16 @@ export class GameEngine {
     this.isDescendPressed = false;
   }
 
+  public willTriggerPhoenixRevive(cinematic = true): boolean {
+    const nowMs = performance.now();
+    return (
+      this.mapId !== 'pvp' &&
+      cinematic &&
+      this.archetype === 'phoenix-force' &&
+      nowMs - this.lastPhoenixRevivalMs >= PHOENIX_SPECIAL_REVIVAL_COOLDOWN_MS
+    );
+  }
+
   public respawn(cinematic = true): void {
     this.ragdoll.reset();
     this.physics.reset();
@@ -12140,6 +12151,13 @@ export class GameEngine {
           }
         : undefined,
     );
+    this.remotePlayers.setNpcPositionResolver(
+      handlers.enabled
+        ? (id, out) =>
+            this.aiEnemies.resolveTargetPosition(id, out) ||
+            this.npcs.resolveTargetPosition(id, out)
+        : undefined,
+    );
   }
 
   public applyServerNpcSync(packet: NpcSyncPacket): void {
@@ -12254,10 +12272,15 @@ export class GameEngine {
 
   public applyRemoteVitals(vitals: CombatVitalsEvent): void {
     if (this.selfPlayerId && vitals.playerId === this.selfPlayerId) {
-      const justRespawnedLocally = performance.now() - this.lastLocalRespawnAtMs < 650;
+      const justRespawnedLocally = performance.now() - this.lastLocalRespawnAtMs < 250;
       if (!vitals.alive && !this.dead && !justRespawnedLocally) {
         this.triggerDeath();
         this.callbacks.onServerForcedDeath?.();
+        return;
+      }
+      if (vitals.alive && this.dead) {
+        this.respawn(false);
+        this.callbacks.onServerForcedRespawn?.();
         return;
       }
       if (vitals.alive && !this.dead) {
